@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the automatic vertical flipping applied to image, as was necessary for MTG. Instead, whether or not each image should be flipped can now be specified in the `satellite.toml` file, and the flipping will be applied conditionally. [!22](https://github.com/dmidk/specMAGIC/pull/22) @ElloiseFangelLloyd @KristianHMoller
 
 ### Fixed
-- Fixed the Kato band indexing in the pixel loop: all 32 bands are now computed, and GHI and DNI are summed over the same bands as CSR. Kato band 32 was previously left out of GHI and DNI, which made them slightly too low (about 0.1 %). @SimonKamuk @ElloiseFangelLloyd
+- Fixed the Kato band indexing in the pixel loop: all 32 bands are now computed, and GHI and DNI are summed over the same bands as CSR. Kato band 32 was previously left out of GHI and DNI, which made them slightly too low (about 0.1 %). [!38](https://github.com/dmidk/specMAGIC/pull/38) @SimonKamuk @ElloiseFangelLloyd
 
 
 ## [v1.0.0]
