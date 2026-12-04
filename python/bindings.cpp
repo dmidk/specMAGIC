@@ -55,13 +55,13 @@ static py::tuple outputGridAxes(const std::string& home, const std::string& sate
 // of the last image, read again only when the month changes
 struct Session {
     std::string home, satellite;
-    AlbedoType albedo_source;      // the albedo where there is no albedo input
+    AlbedoFallback albedo_fallback;      // the albedo where there is no albedo input
     Config c;
     std::unique_ptr<MagicTables> tables;
 
-    Session(const std::string& home, const std::string& satellite, const std::string& albedo_fallback,
+    Session(const std::string& home, const std::string& satellite, const std::string& fallback_name,
         std::optional<Grid> grid)
-        : home(home), satellite(satellite), albedo_source(parseAlbedoFallback(albedo_fallback)),
+        : home(home), satellite(satellite), albedo_fallback(parseAlbedoFallback(fallback_name)),
           c(config(home, grid)) {}
 
     py::dict run(const std::string& channel, Counts counts, int resolution, std::tuple<int, int, int, int, int> start,
@@ -106,9 +106,9 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
         if (!tables || tables->month != img.timestamp.month) {
             tables.reset();     // frees the tables of the last month before reading the next
             tables = std::make_unique<MagicTables>(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
-                albedo_source == AlbedoType::MODIS);
+                albedo_fallback == AlbedoFallback::MODIS);
         }
-        return runMagic(c, img, geo, *tables, albedo_source, inputs);
+        return runMagic(c, img, geo, *tables, albedo_fallback, inputs);
     }();
 
     // magic reports with printf; flush it now, so that it appears with the run in Python

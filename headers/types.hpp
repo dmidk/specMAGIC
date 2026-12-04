@@ -28,4 +28,4 @@ enum class IrradianceMode { Beam, Global };
 
 // The albedo where there is no albedo input (InputFields, such as LSA SAF's): the land-use
 // albedo, or the MODIS BRDF albedo, which itself falls back to the land-use albedo
-enum class AlbedoType { LANDMAP, MODIS };
+enum class AlbedoFallback { LANDMAP, MODIS };

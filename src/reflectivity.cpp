@@ -190,23 +190,23 @@ namespace Reflectivity {
     // noon sun, moved to the current one), then the MODIS BRDF albedo if it is the fallback,
     // then the land-use albedo, which always has one. MODIS can lack a value (fill, or
     // outside the loaded region), so the land-use albedo must always be reachable.
-    static MAGIC_REAL bestAlbedo(MAGIC_REAL input_albedo, MAGIC_REAL noon_correction, AlbedoType fallback,
+    static MAGIC_REAL bestAlbedo(MAGIC_REAL input_albedo, MAGIC_REAL noon_correction, AlbedoFallback fallback,
         MAGIC_REAL modis_albedo) {
 
         if (input_albedo >= 0) return std::min(input_albedo * noon_correction, (MAGIC_REAL) 1);
-        if (fallback == AlbedoType::MODIS && modis_albedo >= (MAGIC_REAL)0 && modis_albedo <= (MAGIC_REAL)1) {
+        if (fallback == AlbedoFallback::MODIS && modis_albedo >= (MAGIC_REAL)0 && modis_albedo <= (MAGIC_REAL)1) {
             return modis_albedo;
         }
         return -1;
     }
 
-    MAGIC_REAL getBestKatoSurfaceAlbedo(Climate& climatologies, Area a, AlbedoType fallback, GroundAlbedo& alb,
+    MAGIC_REAL getBestKatoSurfaceAlbedo(Climate& climatologies, Area a, AlbedoFallback fallback, GroundAlbedo& alb,
        const ModisBrdf::ModisBrdfAlbedo& modis, const InputFields::Inputs& inputs, int band, MAGIC_REAL cos_sza, MAGIC_REAL fallback_correction,
        MAGIC_REAL noon_correction) {
 
         // -1 where there is no albedo input, or where it is not given
         MAGIC_REAL input_albedo = inputs.getKatoAlbedo(band, a);
-        MAGIC_REAL modis_albedo = (input_albedo < 0 && fallback == AlbedoType::MODIS)
+        MAGIC_REAL modis_albedo = (input_albedo < 0 && fallback == AlbedoFallback::MODIS)
             ? modis.getKatoAlbedo(band, a, cos_sza) : (MAGIC_REAL)-1;
 
         MAGIC_REAL result = bestAlbedo(input_albedo, noon_correction, fallback, modis_albedo);
@@ -214,12 +214,12 @@ namespace Reflectivity {
         return result;
     }
 
-    MAGIC_REAL getBestSatelliteSurfaceAlbedo(Climate& climatologies, Area a, AlbedoType fallback, GroundAlbedo& alb,
+    MAGIC_REAL getBestSatelliteSurfaceAlbedo(Climate& climatologies, Area a, AlbedoFallback fallback, GroundAlbedo& alb,
         const ModisBrdf::ModisBrdfAlbedo& modis, const InputFields::Inputs& inputs, double wavelength_nm, MAGIC_REAL cos_sza, MAGIC_REAL fallback_correction,
         MAGIC_REAL noon_correction) {
 
         MAGIC_REAL input_albedo = inputs.getSatelliteAlbedo(wavelength_nm, a);
-        MAGIC_REAL modis_albedo = (input_albedo < 0 && fallback == AlbedoType::MODIS)
+        MAGIC_REAL modis_albedo = (input_albedo < 0 && fallback == AlbedoFallback::MODIS)
             ? modis.getSatelliteAlbedo(wavelength_nm, a, cos_sza) : (MAGIC_REAL)-1;
 
         // An albedo of -1 here would drive Rmin negative in effectiveCloudAlbedo and make
@@ -238,7 +238,7 @@ namespace Reflectivity {
 }
 
 // Big monster func to calculate CAL for this pixel
-MAGIC_REAL effectiveCloudAlbedo(Image& img, SolarParameters sun, Climate& climatologies, AlbedoType alb_source, GroundAlbedo& alb,
+MAGIC_REAL effectiveCloudAlbedo(Image& img, SolarParameters sun, Climate& climatologies, AlbedoFallback albedo_fallback, GroundAlbedo& alb,
     const ModisBrdf::ModisBrdfAlbedo& modis, const InputFields::Inputs& inputs, Area a, PixelClimate& clim, int line, int col) {
 
     MAGIC_REAL Rmax = 3500;
@@ -246,7 +246,7 @@ MAGIC_REAL effectiveCloudAlbedo(Image& img, SolarParameters sun, Climate& climat
     // Radiance, scaled by angle
     MAGIC_REAL radi = (static_cast<MAGIC_REAL>(img.im.at(line, col)) - (MAGIC_REAL) DARK_OFFSET) / sun.corrected_cos_sza;
 
-    MAGIC_REAL albedo = Reflectivity::getBestSatelliteSurfaceAlbedo(climatologies, a, alb_source, alb, modis, inputs, img.info.wavelength, sun.cos_sza,
+    MAGIC_REAL albedo = Reflectivity::getBestSatelliteSurfaceAlbedo(climatologies, a, albedo_fallback, alb, modis, inputs, img.info.wavelength, sun.cos_sza,
         clim.albedo_correction, clim.noon_albedo_correction);
 
     MAGIC_REAL Rmin = 0;

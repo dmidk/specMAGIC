@@ -60,11 +60,15 @@ import hdf5plugin
 import specmagic
 from satpy import Scene
 
-scene = Scene(filenames=glob.glob("path/to/*FCI-1C-RRAD-FDHSI-FD--CHK-BODY*_O_0079_*.nc"),
-              reader="fci_l1c_nc", reader_kwargs={"engine": "h5netcdf"})
+scene = Scene(filenames=glob.glob("test_data/*FCI-1C-RRAD-FDHSI-FD--CHK-BODY*_O_0079_*.nc"),
+              reader="fci_l1c_nc")
 scene.load(["vis_06"], calibration="counts")
 
-out = specmagic.run(scene["vis_06"], grid=(52, 59, 6, 17, 0.025))   # lat_min, lat_max, lon_min, lon_max, resolution
+# satpy reads the L1c files with netCDF4, which is not thread-safe: read them in one thread,
+# or dask's threads fail with "NetCDF: HDF error" and segfault
+image = scene["vis_06"].compute(scheduler="synchronous")
+
+out = specmagic.run(image, grid=(52, 59, 6, 17, 0.025))   # lat_min, lat_max, lon_min, lon_max, resolution
 out.GHI.plot()
 out.to_netcdf("magic.nc")
 ```

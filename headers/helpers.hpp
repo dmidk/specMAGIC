@@ -7,15 +7,15 @@
 
 // The albedo where there is no albedo input: "LANDMAP", the land-use albedo, or
 // "MODIS-LANDMAP", the MODIS albedo and the land-use albedo where MODIS has no value
-inline AlbedoType parseAlbedoFallback(const std::string& name) {
+inline AlbedoFallback parseAlbedoFallback(const std::string& name) {
 
-    if (name == "LANDMAP") return AlbedoType::LANDMAP;
-    if (name == "MODIS-LANDMAP") return AlbedoType::MODIS;
+    if (name == "LANDMAP") return AlbedoFallback::LANDMAP;
+    if (name == "MODIS-LANDMAP") return AlbedoFallback::MODIS;
     throw std::invalid_argument("unknown albedo fallback " + name + "; expected LANDMAP or MODIS-LANDMAP");
 }
 
 // The albedo fallback of the CLI, from the environment variable ALBEDO_FALLBACK
-inline AlbedoType albedoFallbackFromEnv() {
+inline AlbedoFallback albedoFallbackFromEnv() {
 
     const char* env = std::getenv("ALBEDO_FALLBACK");
     return parseAlbedoFallback(env ? env : "LANDMAP");

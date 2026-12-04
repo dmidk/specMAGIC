@@ -31,7 +31,7 @@ MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigne
 
     // Empty if MODIS is not enabled
     if (modis) {
-        modis_albedo.load(c, satellite_longitude_deg, month, AlbedoType::MODIS);
+        modis_albedo.load(c, satellite_longitude_deg, month, AlbedoFallback::MODIS);
     }
 
     lc.fromFile(c);
@@ -40,7 +40,7 @@ MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigne
     monster.fromFile(c.path+c.clut_spec);
 }
 
-MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoType albedo_source,
+MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoFallback albedo_fallback,
     InputFields::Inputs& inputs) {
 
     const MAGIC_EXACT satellite_longitude_deg = img.info.subsatellite_longitude_deg;
@@ -49,7 +49,7 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
         throw std::invalid_argument("the tables are of month " + std::to_string(tables.month)
             + ", the image of month " + std::to_string(img.timestamp.month));
     }
-    if (albedo_source == AlbedoType::MODIS && !tables.modis) {
+    if (albedo_fallback == AlbedoFallback::MODIS && !tables.modis) {
         throw std::invalid_argument("the MODIS albedo is not loaded in the tables");
     }
 
@@ -199,7 +199,7 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                         SunGeometry::correctZenithAngle(sun);
 
                         // Calculate the CAL for this pixel
-                        MAGIC_REAL cal = effectiveCloudAlbedo(img, sun, climatologies, albedo_source, alb,
+                        MAGIC_REAL cal = effectiveCloudAlbedo(img, sun, climatologies, albedo_fallback, alb,
                             modis, inputs, a, clim, line, column);
 
                         // Put the CAL into the radiation matrix
@@ -214,7 +214,7 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                             // Calculate surface albedo at this point
                             // Prefer MODIS BRDF albedo if available, otherwise use old land-use albedo.
                             clim.surface_albedo = static_cast<MAGIC_EXACT>(Reflectivity::getBestKatoSurfaceAlbedo(
-                                climatologies, a, albedo_source, alb, modis, inputs, band, sun.cos_sza, clim.albedo_correction,
+                                climatologies, a, albedo_fallback, alb, modis, inputs, band, sun.cos_sza, clim.albedo_correction,
                                 clim.noon_albedo_correction));
 
                             // Calculate the clear-sky ghi at this pixel
@@ -292,8 +292,8 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
 
     // Record which input fields were used
     if (use_inputs) {
-        inputs.report(input_usage, albedo_source);
-        run.attributes = inputs.describe(input_usage, albedo_source);
+        inputs.report(input_usage, albedo_fallback);
+        run.attributes = inputs.describe(input_usage, albedo_fallback);
         run.usage = input_usage;
     }
 

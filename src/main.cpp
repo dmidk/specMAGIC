@@ -47,7 +47,7 @@ int main(int argc, char* argv[]) {
     img.initfromFile(c.path+c.cloud_list);
     img.readImage(channel, satelliteFromEnv(), home);
 
-    AlbedoType albedo_source = albedoFallbackFromEnv();
+    AlbedoFallback albedo_fallback = albedoFallbackFromEnv();
 
     // Optional input fields on the output grid, one NetCDF file per table
     InputFields::Paths paths;
@@ -64,8 +64,8 @@ int main(int argc, char* argv[]) {
     inputs.check();
 
     MagicTables tables(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
-        albedo_source == AlbedoType::MODIS);
-    MagicRun run = runMagic(c, img, geo, tables, albedo_source, inputs);
+        albedo_fallback == AlbedoFallback::MODIS);
+    MagicRun run = runMagic(c, img, geo, tables, albedo_fallback, inputs);
 
     // Output information to file, recording which input fields were used
     run.radiation.toFile(img.timestamp, geo, c, run.attributes);

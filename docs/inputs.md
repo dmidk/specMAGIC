@@ -157,10 +157,7 @@ kernel weights rather than a class lookup. Only read when the driver is given
 `--albedo-fallback MODIS-LANDMAP`; otherwise `ModisBrdf::ModisBrdfAlbedo` stays empty. The ten NetCDF files
 are fetched by `py_utils/download_MODIS_maps.py` and named
 `Climatology_monthly_BRDF_parameters_MODIS_MCD43C1_<source>.nc`, where `<source>` is `Band1`
-to `Band7`, `vis`, `nir` or `shortwave`. They are the gap-free monthly maps of MINES ParisTech
-(Blanc et al., [essd-2017-141](https://doi.org/10.5194/essd-2017-141), a preprint whose
-revision was not accepted), also used by CAMS's McClear and Heliosat-4: multiannual monthly
-means of MODIS MCD43C1 V005 over 2004-2011, completed where MODIS has no data.
+to `Band7`, `vis`, `nir` or `shortwave`. They are the gap-free monthly maps of MINES ParisTech, also used by CAMS's McClear and Heliosat-4: multiannual monthly means of MODIS MCD43C1 V005 over 2004-2011, completed where MODIS has no data.
 
 * Grid: 7200 x 3600, 0.05 degrees, by 12 months. Only the region covered by the output grid
   is read into memory.
@@ -185,13 +182,7 @@ parameters are fill-valued, out of the loaded region, or non-finite yields no us
 albedo, and that pixel falls back to the land-use albedo for that band.
 
 **Water in the MODIS maps.** MCD43C1 itself covers only land, but the maps are complete,
-including over water, so in practice MODIS is used over both land and sea. According to Blanc
-et al., water pixels (from the MODIS land cover MCD12C1) were filled with one typical triplet
-per month and band: the most common `fiso`, `fvol`, `fgeo` of the few pure-water pixels that
-MODIS did retrieve, mostly between 45 S and 45 N. Coastal pixels mix it with the land value
-by their water fraction, and the remaining gaps were filled from neighbouring months and
-pixels. In the files, every sea pixel therefore has the same values, with `fvol` and `fgeo`
-0: for `vis`, `fiso` is 0.023 in January and 0.014 in June. This water albedo does not depend
+including over water, so in practice MODIS is used over both land and sea. This water albedo does not depend
 on the sun angle, unlike the land-use albedo's water class, whose `zenithCorrection` does. A
 `MODIS-LANDMAP` run therefore has a lower albedo over the sea, especially at low sun, than a
 `LANDMAP` run.
@@ -237,7 +228,7 @@ image, for example from CAMS, DINI and LSA SAF:
 | Aerosol | `aod` | dimensionless, at 550 nm | `macc-ecwmf-clim03-06rich.dat` |
 | Ozone | `o3` | DU | `ERAint-o3-clim.asc` |
 | Water vapour | `h2o` | kg m^-2 | `h2o_ecmwf.dat` |
-| Albedo | `albedo_vis`, `albedo_nir`, `albedo_land` | 0-1; `albedo_land` 1 on land, for the report only | land use and `reflec.lut` |
+| Albedo | `albedo_vis`, `albedo_nir`, `albedo_land` | 0-1; `albedo_land` is a land/sea mask (1 land, 0 water) used only to report missing albedo, not in the calculation  | land use and `reflec.lut` |
 
 The inputs are independent: give any combination, from any source. A pixel without a value
 in a field uses the climatology (or the land-use albedo) instead.
@@ -300,9 +291,17 @@ It can come straight from the L1c files, without writing a file in between:
     import glob, hdf5plugin
     from satpy import Scene
     scene = Scene(filenames=glob.glob("MTG/*FCI-1C-RRAD-FDHSI-FD--CHK-BODY*_O_0079_*.nc"),
-                  reader="fci_l1c_nc", reader_kwargs={"engine": "h5netcdf"})
+                  reader="fci_l1c_nc")
     scene.load(["vis_06"], calibration="counts")
-    out = specmagic.run(scene["vis_06"])
+    image = scene["vis_06"].compute(scheduler="synchronous")
+    out = specmagic.run(image)
+
+satpy reads the L1c files with netCDF4, which is not thread-safe, so the image must be read
+in one thread, as above. Otherwise dask reads it in several threads when `specmagic.run`
+asks for the values, and the run fails with `NetCDF: HDF error` or a segmentation fault.
+A full disc takes about a second to read this way. satpy's FCI reader ignores
+`reader_kwargs={"engine": "h5netcdf"}`, so that does not avoid it. `specmagic.run` itself
+reads with dask's threads, which is safe for zarr archives and for files opened with xarray.
 
 magic computes the cloud index from the raw FCI counts. Counts are therefore best, and are
 used exactly. For MTG, reflectance also works: it is turned back into counts with the FCI
@@ -449,7 +448,8 @@ decides how pixels without an albedo input are reported:
 Without a land mask every pixel counts as land, so the sea counts as fallback.
 
 **Noon albedo.** The albedo input is taken to be for the sun at local noon, as LSA SAF gives
-it. According to the LSA SAF albedo ATBD (SAF/LAND/MF/ATBD_MTDAL 1.1, section 4.3.5), the
+it. According to the Algorithm Theoretical Basis Document (ATBD) of the LSA SAF albedo
+(SAF/LAND/MF/ATBD_MTDAL 1.1, section 4.3.5), the
 directional-hemispherical albedo is for the solar zenith angle at local noon of each pixel
 and day, capped at 85 degrees, not for the time of the image. specMAGIC therefore moves it
 to the current sun:

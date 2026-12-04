@@ -253,11 +253,11 @@ namespace InputFields {
 
         // For the global attributes of the output files: where every given input came from
         // The albedo where the albedo input has no value, as the report names it
-        static const char* albedoFallback(AlbedoType fallback) {
-            return fallback == AlbedoType::MODIS ? "MODIS albedo (else land-use)" : "land-use albedo";
+        static const char* albedoFallback(AlbedoFallback fallback) {
+            return fallback == AlbedoFallback::MODIS ? "MODIS albedo (else land-use)" : "land-use albedo";
         }
 
-        std::vector<std::pair<std::string, std::string>> describe(const Usage& u, AlbedoType albedo_fallback) const {
+        std::vector<std::pair<std::string, std::string>> describe(const Usage& u, AlbedoFallback albedo_fallback) const {
 
             std::vector<std::pair<std::string, std::string>> attrs;
 
@@ -288,7 +288,7 @@ namespace InputFields {
 
         // After the run: where the inputs came from, and again every problem, so that a
         // run that fell back is hard to miss
-        void report(const Usage& u, AlbedoType albedo_fallback) const {
+        void report(const Usage& u, AlbedoFallback albedo_fallback) const {
 
             if (request.aerosol) report("aod", u.aod, nullptr);
             if (request.ozone) report("o3", u.o3, nullptr);

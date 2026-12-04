@@ -168,9 +168,9 @@ namespace ModisBrdf {
 
         ModisBrdfAlbedo() = default;
 
-        void load(Config c, MAGIC_REAL satellite_longitude_deg, int month, AlbedoType albedo_source) {
+        void load(Config c, MAGIC_REAL satellite_longitude_deg, int month, AlbedoFallback albedo_fallback) {
 
-            bool enabled = albedo_source == AlbedoType::MODIS;
+            bool enabled = albedo_fallback == AlbedoFallback::MODIS;
 
             // If we are not using the modis albedo, then this object is simply empty
 

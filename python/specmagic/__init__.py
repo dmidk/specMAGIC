@@ -153,7 +153,9 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
         in one of two ways:
 
         - Counts (recommended): load them with ``scene.load([...], calibration="counts")``.
-          They are used as they are. A NetCDF file of counts packed with the radiance
+          They are used as they are. Read satpy's image in one thread first, with
+          ``scene["vis_06"].compute(scheduler="synchronous")``: its FCI reader uses netCDF4,
+          which is not thread-safe, and crashes under dask's threads. A NetCDF file of counts packed with the radiance
           calibration, as ``preprocessMTG.py`` writes them, must be opened with
           ``xr.open_dataset(path, mask_and_scale=False)``. Otherwise xarray unpacks the
           counts to radiance, and the image is refused.
