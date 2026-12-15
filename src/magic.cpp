@@ -122,7 +122,8 @@ namespace magicHelpers {
                                             concentration, band)
                 * std::pow(cos_sza, lut.ag[band]);
         } else { 
-            assert(!"Got undefined IrradianceMode!");
+            // Use throw to make sure this stops!
+            throw std::runtime_error("Undefined IrradianceMode!");
         }
 
     }

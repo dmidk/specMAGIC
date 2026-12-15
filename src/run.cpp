@@ -25,7 +25,7 @@ Geography outputGrid(Config& c, MAGIC_EXACT subsatellite_longitude_deg) {
 
 MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigned int month, bool modis)
     : month(month), modis(modis), alb(c.num_bands), lc(KATO_MAX + 1), water(c.h2odim, c.num_bands),
-      ozone(c.o3dim, c.num_bands), monster(c.ggdim, c.ssadim, c.aoddim, c.num_bands), climatologies(c, month) {
+      ozone(c.o3dim, c.num_bands), clear_sky_lut(c.ggdim, c.ssadim, c.aoddim, c.num_bands), climatologies(c, month) {
 
     alb.fromFile(c);
 
@@ -37,7 +37,7 @@ MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigne
     lc.fromFile(c);
     water.fromFile(c.path+c.clut_spec_h2o);
     ozone.fromFile(c.path+c.clut_spec_o3);
-    monster.fromFile(c.path+c.clut_spec);
+    clear_sky_lut.fromFile(c.path+c.clut_spec);
 }
 
 MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoFallback albedo_fallback,
@@ -58,13 +58,13 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
     Correction::Spectral& lc = tables.lc;
     Correction::Absorber& water = tables.water;
     Correction::Absorber& ozone = tables.ozone;
-    RTM& monster = tables.monster;
+    RTM& clear_sky_lut = tables.clear_sky_lut;
     Climate& climatologies = tables.climatologies;
 
     // Optional input fields, which override the climatologies per pixel
     const bool use_inputs = inputs.request.any();
     if (use_inputs) {
-        inputs.setLimits(monster, water, ozone);
+        inputs.setLimits(clear_sky_lut, water, ozone);
     }
 
     InputFields::Usage input_usage;
@@ -218,11 +218,11 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                                 clim.noon_albedo_correction));
 
                             // Calculate the clear-sky ghi at this pixel
-                            sc.GHI_spectral[band] = magic(monster, water, ozone, IrradianceMode::Global, band,
+                            sc.GHI_spectral[band] = magic(clear_sky_lut, water, ozone, IrradianceMode::Global, band,
                                 sun.cos_sza, sun.distance, clim);
 
                             // Calculate the clear-sky DNI at this pixel
-                            sc.DNI_spectral[band] = magic(monster, water, ozone, IrradianceMode::Beam, band,
+                            sc.DNI_spectral[band] = magic(clear_sky_lut, water, ozone, IrradianceMode::Beam, band,
                                 sun.cos_sza, sun.distance, clim);
 
                             // Get the clearsky value BEFORE cloudysky corrections
