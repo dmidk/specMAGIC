@@ -47,7 +47,7 @@ struct MagicTables {
     Tables::Correction::Spectral lc;          // for the cloudy sky correction
     Tables::Correction::Absorber water;
     Tables::Correction::Absorber ozone;
-    Tables::RTM monster;
+    Tables::RTM clear_sky_lut;
     Tables::Climate climatologies;
 
     MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigned int month, bool modis);
