@@ -16,6 +16,8 @@ DEMO="${DEMO:-0}"              # 1 = use local demo data, 0 = user supplies MTG_
 MTG_RAW_DIR="${MTG_RAW_DIR:-}"
 ALBEDO_FALLBACK="${ALBEDO_FALLBACK:-LANDMAP}"
 STRICT_INPUTS="${STRICT_INPUTS:-0}"   # 1 = stop if a given input file is not usable, instead of warning
+CLEARSKY_ONLY="${CLEARSKY_ONLY:-0}"   # 1 = clear-sky only, without a satellite image (see --clearsky-only)
+CLEARSKY_RESOLUTION="${CLEARSKY_RESOLUTION:-1000}"   # resolution (m) of the image that clear-sky only matches
 # Optional input fields for the time of the image, one NetCDF file per table on the output grid
 # (see docs/inputs.md). Pixels without a value in them use the climatology.
 AEROSOL_FILE="${AEROSOL_FILE:-}"
@@ -31,6 +33,12 @@ usage() {
     echo
     echo "Options:"
     echo "  --ref-time TIME       Reference time (not available in demo mode)"
+    echo "  --clearsky-only       Only the clear-sky GHI, DNI and CSR at --ref-time, without a satellite"
+    echo "                        image: no MTG data is needed, and there is no CAL. The CSR is that of a"
+    echo "                        run with the image, including the scan time of each pixel."
+    echo "                        --channel and --demo do not apply"
+    echo "  --resolution METRES   With --clearsky-only: the resolution of the image to match, 500, 1000"
+    echo "                        or 2000 (default: $CLEARSKY_RESOLUTION, that of vis_06)"
     echo "  --channel CHANNEL     Satellite channel (default: $CHANNEL). Options: vis_04 vis_05 vis_06 vis_08 vis_09 nir_13 nir_16 nir_22 ir_38 wv_63 wv_73 ir_87 ir_97 ir_105 ir_123 ir_133"
     echo "  --albedo-fallback ALBEDO_FALLBACK"
     echo "                        The albedo where there is no albedo input (default: $ALBEDO_FALLBACK)."
@@ -71,6 +79,7 @@ is_valid_channel() {
 }
 
 export SATELLITE=mtg 
+DEMO_GIVEN=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -117,6 +126,16 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
 
+        --clearsky-only)
+            CLEARSKY_ONLY=1
+            shift
+            ;;
+
+        --resolution)
+            CLEARSKY_RESOLUTION="$2"
+            shift 2
+            ;;
+
         --ref-time)
             REF_TIME="$2"
             shift 2
@@ -124,6 +143,7 @@ while [[ $# -gt 0 ]]; do
 
         --demo)
             DEMO=1
+            DEMO_GIVEN=1
             shift
             ;;
 
@@ -193,7 +213,31 @@ esac
 
 # Check for ref time
 # In demo mode, the time is fixed, so the user should not pass a time
-if [[ "$DEMO" -eq 1 ]]; then
+if [[ "$CLEARSKY_ONLY" == "1" ]]; then
+
+    # There is no image, so no demo image, and the time is the only input
+    if [[ "$DEMO_GIVEN" -eq 1 ]]; then
+        echo "Error: --demo cannot be used with --clearsky-only, as the demo is a satellite image."
+        exit 1
+    fi
+
+    DEMO=0
+
+    if [[ -z "$REF_TIME" ]]; then
+        echo "Error: --ref-time must be specified with --clearsky-only."
+        exit 1
+    fi
+
+    case "$CLEARSKY_RESOLUTION" in
+        500|1000|2000)
+            ;;
+        *)
+            echo "Error: invalid resolution '$CLEARSKY_RESOLUTION'. Valid options are: 500, 1000, 2000."
+            exit 1
+            ;;
+    esac
+
+elif [[ "$DEMO" -eq 1 ]]; then
 
     if [[ -n "$REF_TIME" ]]; then
         echo "Error: --ref-time cannot be used in demo mode."
@@ -213,8 +257,10 @@ else
 
 fi
 
-# MTG raw directory must be supplied if not in demo mode
-if [[ "$DEMO" -eq 1 ]]; then
+# MTG raw directory must be supplied if not in demo mode, and is not needed without an image
+if [[ "$CLEARSKY_ONLY" == "1" ]]; then
+    :
+elif [[ "$DEMO" -eq 1 ]]; then
     MTG_RAW_DIR="${ROOT}/test_data"
 else
     if [[ -z "$MTG_RAW_DIR" ]]; then
@@ -253,7 +299,16 @@ if [[ "$NOCLEAN" != "1" ]]; then
     rm -rf "${OUTPATH:?}"/*
 fi
 
-mkdir -p "$OUTPATH/CAL" "$OUTPATH/DNI" "$OUTPATH/GHI" "$OUTPATH/CSR"
+mkdir -p "$OUTPATH/DNI" "$OUTPATH/GHI" "$OUTPATH/CSR"
+
+# Clear-sky only has no CAL
+PRODUCTS=(DNI GHI CSR)
+if [[ "$CLEARSKY_ONLY" != "1" ]]; then
+    mkdir -p "$OUTPATH/CAL"
+    PRODUCTS=(CAL DNI GHI CSR)
+fi
+
+if [[ "$CLEARSKY_ONLY" != "1" ]]; then
 
 ## Cycle number (10-minute resolution)
 # Add +1 to get correct time
@@ -284,6 +339,13 @@ rm -f "$ROOT/image_list.txt"
 ls -t $MTG_READY_DIR$filename | sed -n 1p > "$ROOT/image_list.txt"
 cd "$ROOT"
 
+else
+
+    echo " ------------------------------------------------------------------ "
+    echo "Clear-sky only for UTC time $(date +"%d/%m/%Y %H:%M" --date="$REF_TIME") ($REF_TIME), without a satellite image."
+
+fi
+
 ## Build C++ only if requested
 if [[ "$REBUILD" == "1" ]]; then
     mkdir -p build
@@ -304,6 +366,10 @@ fi
 export OMP_NUM_THREADS=8
 export AEROSOL_FILE OZONE_FILE WATER_VAPOUR_FILE ALBEDO_FILE STRICT_INPUTS
 export ALBEDO_FALLBACK=$ALBEDO_FALLBACK
+if [[ "$CLEARSKY_ONLY" == "1" ]]; then
+    export CLEARSKY_ONLY CLEARSKY_RESOLUTION
+    export CLEARSKY_TIME=$(date +"%Y%m%d%H%M" --date="$REF_TIME")
+fi
 echo "Calling magic..."
 
 ## Run C++ driver
@@ -311,7 +377,7 @@ echo "Calling magic..."
 
 
 ## Post-process plots
-uv run python "$ROOT/py_utils/post.py" "$OUTPATH" "$FIGS_DIR" $EXTENT || { echo "Failed to post-process MTG data!!" >&2; exit 1; }
+uv run python "$ROOT/py_utils/post.py" "$OUTPATH" "$FIGS_DIR" $EXTENT "${PRODUCTS[@]}" || { echo "Failed to post-process MTG data!!" >&2; exit 1; }
 
 echo "Done! Thanks for now."
 echo " ------------------------------------------------------------------ "

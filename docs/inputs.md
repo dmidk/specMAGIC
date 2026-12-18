@@ -243,6 +243,10 @@ Both run the same C++ code (`runMagic` in `src/run.cpp`, with the fields in
 `headers/input_fields.hpp`), and `tests/test_cli_python.py` checks that they give the same
 results.
 
+The inputs apply the same way to the clear-sky-only mode (`specmagic.clearsky`, or
+`mtg.sh --clearsky-only`), which has no satellite image: it is run for the start time of the
+image to match, and has no CAL.
+
 The data are not supplied with specMAGIC; you must provide them yourself.
 
 ### From Python

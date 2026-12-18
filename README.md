@@ -105,6 +105,16 @@ out = specmagic.run(images, aerosol=cams.aod550, ozone=cams.gtco3, water_vapour=
 
 Each image is run as if alone, and the output has a `time` dimension. What the images share is done once for the whole series (reading the tables, finding the output grid in each source's grid, regridding a slice of a source that several images use), so a series is several times faster than running its images one by one.
 
+### Clear sky only, without an image
+
+The cloud albedo (CAL) is the only thing computed from the satellite image. The clear-sky GHI, DNI and CSR can be computed for the time of an image without one, with `specmagic.clearsky`:
+
+```python
+out = specmagic.clearsky("2026-06-21 12:00", resolution=1000, aerosol=cams.aod550, grid=(52, 59, 6, 17, 0.025))
+```
+
+It takes the same inputs, `albedo_fallback` and `grid` as `specmagic.run`, and the start time of the image (or a series of times) instead of the image. The output has `GHI`, `DNI` and `CSR` (equal to `GHI`), and no `CAL`. It follows the run with an image exactly: each pixel has the scan time of its line, and the validity (night, twilight, beyond the limit on the distance from the point below the satellite), so `CSR` is identical to that of `specmagic.run` for the same time and inputs. Only the pixel line, and with it the scan time, depends on the image, through its resolution: give that of the images to match with `resolution` (500, 1000 or 2000 m; the default is 1000, that of `vis_06` in the pre-processed files). `DNI` is the clear-sky DNI, not reduced by clouds. As in a run with an image, a grid outside the view of the satellite raises an error. The satellite is still needed (`satellite="mtg"`), for its navigation.
+
 See [the input documentation](docs/inputs.md#from-python) for the image formats, the input fields, how they are picked and regridded, and the output attributes.
 
 ## Using specMAGIC from the command line
@@ -189,6 +199,14 @@ A destination check is implemented, so that if the files are found to already ex
 With an albedo input such as LSA SAF's (`--albedo-file`, or `albedo_vis` and `albedo_nir` in Python), MODIS is used where the input has no value, and the land-use albedo where MODIS has none either. The land-use albedo always has a value, so it is always the last step.
 
 From Python, pass `albedo_fallback="MODIS-LANDMAP"` to `specmagic.run` once the maps are downloaded (by the command above, or `uv run python py_utils/download_MODIS_maps.py climatologies/modis-brdf`).
+
+### Clear sky only, without an image
+
+```
+./scripts/mtg.sh --clearsky-only --ref-time "2026-06-21 12:00"
+```
+
+computes only the clear-sky GHI, DNI and CSR at the given time, with no satellite image: no MTG data is needed or pre-processed, there is no CAL file or plot, and `--demo` and `--channel` do not apply. The CSR is identical to that of a run with the image of that time, including the scan time of each pixel; `--resolution` (500, 1000 or 2000, default 1000) is the resolution of the image to match. The inputs (`--albedo-fallback`, `--aerosol-file`, ...) work as usual. See [the Python equivalent](#clear-sky-only-without-an-image). The program itself (`build/magic`) is told by the environment variables `CLEARSKY_ONLY=1`, `CLEARSKY_TIME=YYYYMMDDHHMM` (UTC) and `CLEARSKY_RESOLUTION`.
 
 ### Input fields for the time of the image
 

@@ -337,3 +337,148 @@ def test_modis_is_the_fallback_under_the_albedo_input(case, modis):
 def test_cli_and_python_agree_with_modis_under_the_albedo_input(case, modis):
     assert_same(case, albedo_inputs(case), {"albedo": case.files["albedo"]},
                 albedo_fallback="MODIS-LANDMAP")
+
+
+## ------ Clear-sky only, without an image ------
+
+CLEAR_OUTPUTS = ("GHI", "DNI", "CSR")
+
+
+@pytest.fixture(scope="module")
+def clear_home(tmp_path_factory):
+    """A home with no image and no image list, as the clear-sky run needs none."""
+    return make_home(tmp_path_factory.mktemp("clear_home"))
+
+
+def run_cli_clearsky(home, files, time=START, **env_overrides):
+    env = {**os.environ, "SATELLITE": "mtg", "ALBEDO_FALLBACK": "LANDMAP", "STRICT_INPUTS": "0", "OMP_NUM_THREADS": "4",
+           "CLEARSKY_ONLY": "1", "CLEARSKY_TIME": str(time).replace("-", "").replace("T", "").replace(":", "")[:12],
+           "CLEARSKY_RESOLUTION": str(RESOLUTION),
+           "AEROSOL_FILE": str(files.get("aerosol", "")), "OZONE_FILE": str(files.get("ozone", "")),
+           "WATER_VAPOUR_FILE": str(files.get("water_vapour", "")), "ALBEDO_FILE": str(files.get("albedo", "")),
+           **env_overrides}
+    return subprocess.run([str(MAGIC), f"{home}/", "vis_06", "0"], cwd=home, env=env, capture_output=True, text=True)
+
+
+def read_cli_clearsky(home, time=START):
+    stamp = str(time).replace("-", "").replace("T", "").replace(":", "")
+    out = {}
+    for name in CLEAR_OUTPUTS:
+        with xr.open_dataset(home / "out" / name / f"{name}{stamp}.nc", mask_and_scale=False) as ds:
+            out[name] = ds[name].values[0]
+            attrs = dict(ds.attrs)
+    return out, attrs
+
+
+def clearsky(home, time=START, **kwargs):
+    """specmagic.clearsky for the images of the tests (their resolution)."""
+    return specmagic.clearsky(time, resolution=RESOLUTION, home=home, **kwargs)
+
+
+@pytest.mark.parametrize("with_inputs", [False, True])
+def test_clearsky_cli_and_python_agree(case, clear_home, with_inputs):
+    inputs = case.inputs if with_inputs else {}
+    files = case.files if with_inputs else {}
+    run_cli_clearsky(clear_home, files).check_returncode()
+    cli, cli_attrs = read_cli_clearsky(clear_home)
+    py = clearsky(clear_home, **inputs)
+
+    for name in CLEAR_OUTPUTS:
+        np.testing.assert_array_equal(np.asarray(py[name]), cli[name], err_msg=name)
+    assert py.attrs == cli_attrs
+    assert set(py.data_vars) == set(CLEAR_OUTPUTS)
+
+
+def test_clearsky_has_no_cal_and_ghi_is_csr(case, clear_home):
+    for path in (clear_home / "out" / "CAL").iterdir():
+        path.unlink()
+    run_cli_clearsky(clear_home, {}).check_returncode()
+    assert not list((clear_home / "out" / "CAL").iterdir())
+
+    py = clearsky(clear_home)
+    assert "CAL" not in py
+    np.testing.assert_array_equal(py.GHI.values, py.CSR.values)
+    assert (py.GHI.values > 0).any() and (py.DNI.values > 0).any()
+
+
+@pytest.mark.parametrize("when", ["2026-06-21 12:00:00", "2026-06-21 04:00:00", "2026-06-21 19:50:00"])
+@pytest.mark.parametrize("with_inputs", [False, True])
+def test_clearsky_is_exactly_the_csr_of_the_image_run(case, clear_home, when, with_inputs):
+    # The same projection, scan time of each line and validity: the CSR is that of the run with an
+    # image, in every pixel. At 04:00 and 19:50 the sun is low, so the scan time decides which
+    # pixels are night, twilight or day
+    inputs = case.inputs if with_inputs else {}
+    image = case.image.assign_attrs(start_time=when)
+    with_image = specmagic.run(image, home=case.home, **inputs)
+    clear = clearsky(clear_home, when, **inputs)
+
+    np.testing.assert_array_equal(clear.CSR.values, with_image.CSR.values)
+    # Where the image run is not computed (invalid), neither is the clear-sky run: GHI is -1, CSR 0
+    np.testing.assert_array_equal(clear.GHI.values == -1, with_image.GHI.values == -1)
+    valid = clear.GHI.values != -1
+    np.testing.assert_array_equal(clear.GHI.values[valid], with_image.CSR.values[valid])
+    assert clear.attrs == with_image.attrs
+
+
+def test_clearsky_scan_time_matters(case, clear_home):
+    # With the sun low, the 10 minutes of the scan are seen in the result
+    early = clearsky(clear_home, "2026-06-21 04:00:00")
+    later = clearsky(clear_home, "2026-06-21 04:10:00")
+    assert not np.array_equal(early.CSR.values, later.CSR.values)
+    assert (early.CSR.values > 0).any()
+
+
+def test_clearsky_dni_is_not_reduced_by_clouds(case, without_inputs, clear_home):
+    clear = clearsky(clear_home)
+    day = without_inputs.DNI.values > 0
+    assert day.any()
+    assert (clear.DNI.values[day] >= without_inputs.DNI.values[day]).all()
+    assert (clear.DNI.values[day] > without_inputs.DNI.values[day]).any()
+
+
+def test_clearsky_inputs_change_the_result(case, clear_home):
+    without = clearsky(clear_home)
+    with_inputs = clearsky(clear_home, **case.inputs)
+    assert not np.array_equal(with_inputs.GHI.values, without.GHI.values)
+    assert "aod_usage" in with_inputs.attrs
+
+
+def test_clearsky_series_is_each_time_in_turn(case, clear_home):
+    times = ["2026-06-21T12:00", "2026-06-21T17:00"]
+    out = clearsky(clear_home, times)
+    assert out.GHI.dims == ("time", "lat", "lon")
+    for i, time in enumerate(times):
+        np.testing.assert_array_equal(out.GHI.values[i], clearsky(clear_home, time).GHI.values)
+    with pytest.raises(ValueError, match="twice"):
+        clearsky(clear_home, [times[0], times[0]])
+
+
+def test_clearsky_is_invalid_beyond_the_limit_and_refuses_what_is_not_visible(clear_home):
+    # 75 degrees from the sub-satellite point is 1.3 rad, beyond the limit of 1.2, as for a run
+    # with an image; 100 degrees is not visible, which such a run refuses
+    py = clearsky(clear_home, grid=(0.0, 2.0, 75.0, 77.0, 1.0))
+    assert (py.GHI.values == -1).all()
+    with pytest.raises(RuntimeError, match="not visible"):
+        clearsky(clear_home, grid=(0.0, 2.0, 100.0, 102.0, 1.0))
+
+
+def test_clearsky_resolution(clear_home):
+    # The same lines up to rounding at another resolution; an unknown one is refused
+    a = clearsky(clear_home)
+    b = specmagic.clearsky(START, resolution=1000, home=clear_home)
+    assert a.CSR.shape == b.CSR.shape
+    assert np.abs(a.CSR.values.astype(float) - b.CSR.values).max() < 0.01 * a.CSR.values.max()
+    with pytest.raises(RuntimeError, match="full_disk_pixels"):
+        specmagic.clearsky(START, resolution=3000, home=clear_home)
+
+
+@pytest.mark.parametrize("time", ["", "2026062112", "2026-06-21", "202613211200", "202606211260"])
+def test_clearsky_cli_refuses_a_bad_time(clear_home, time):
+    result = run_cli_clearsky(clear_home, {}, CLEARSKY_TIME=time)
+    assert result.returncode != 0
+    assert "CLEARSKY_TIME" in result.stderr
+
+
+@pytest.mark.parametrize("resolution", ["fine", "3000"])
+def test_clearsky_cli_refuses_a_bad_resolution(clear_home, resolution):
+    assert run_cli_clearsky(clear_home, {}, CLEARSKY_RESOLUTION=resolution).returncode != 0

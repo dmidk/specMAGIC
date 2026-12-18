@@ -116,6 +116,24 @@ struct Image {
         set_timestamp(start);
     }
 
+    // No image, for clear-sky only: the satellite's navigation for a full disc of the given
+    // resolution (m), so that each pixel has the line, and with it the scan time, that it has in
+    // an image of that resolution, and a start time
+    void forClearSky(const std::string& satellite, const std::string& home, const DateTime& time, int resolution) {
+
+        info = loadMetadata("", satellite, home);
+
+        auto it = info.full_disk_pixels.find(resolution);
+        if (it == info.full_disk_pixels.end()) {
+            throw std::runtime_error(
+                "No full_disk_pixels configured for resolution " + std::to_string(resolution) + " m in "
+                + satellite + ".toml");
+        }
+
+        setGrid(it->second, it->second, resolution);
+        set_timestamp(time);
+    }
+
 private:
     // Image size, origin and angular sampling, from the size and resolution of the full disc
     void setGrid(int nx, int ny, int resolution) {
