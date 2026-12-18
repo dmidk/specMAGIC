@@ -25,7 +25,7 @@ from . import _magic, _mtg
 from ._inputs import KINDS, Regridded, all_land, grid_definition, lsasaf_albedo, output_grid, write_inputs
 from ._inputs import regrid_input as _regrid_input
 
-__all__ = ["run", "regrid_input", "lsasaf_albedo", "write_inputs", "write_image", "output_grid"]
+__all__ = ["run", "clearsky", "regrid_input", "lsasaf_albedo", "write_inputs", "write_image", "output_grid"]
 
 OUTPUT_UNITS = {"GHI": "W m-2", "DNI": "W m-2", "CAL": "%", "CSR": "W m-2"}
 FILL = -1
@@ -331,14 +331,7 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
     reader = satellite_image(satellite)
     lat, lon = output_grid(home, satellite, grid)
 
-    given = {"aerosol": aerosol, "ozone": ozone, "water_vapour": water_vapour,
-             "albedo_vis": albedo_vis, "albedo_nir": albedo_nir, "land": land}
-    given = {kind: da for kind, da in given.items() if da is not None}
-    if ("albedo_vis" in given) != ("albedo_nir" in given):
-        raise ValueError("albedo_vis and albedo_nir must be given together")
-    if "land" in given and "albedo_vis" not in given:
-        raise ValueError("land is the land mask of the albedo input, so it needs albedo_vis and albedo_nir")
-
+    given = _given_inputs(aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land)
     # What is the same for several images of a series is done once: the tables are read once
     # per month, and the inputs regridded once per slice of their source
     session = _magic.Session(f"{home}/", satellite, albedo_fallback, grid_definition(grid) if grid is not None else None)
@@ -361,10 +354,84 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
     return join_series([run_one(image.isel({series[0]: i})) for i in range(image.sizes[series[0]])], albedo_fallback)
 
 
+def _given_inputs(aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land):
+    """The inputs that were given, by kind; the albedos and the land mask must go together."""
+    given = {"aerosol": aerosol, "ozone": ozone, "water_vapour": water_vapour,
+             "albedo_vis": albedo_vis, "albedo_nir": albedo_nir, "land": land}
+    given = {kind: da for kind, da in given.items() if da is not None}
+    if ("albedo_vis" in given) != ("albedo_nir" in given):
+        raise ValueError("albedo_vis and albedo_nir must be given together")
+    if "land" in given and "albedo_vis" not in given:
+        raise ValueError("land is the land mask of the albedo input, so it needs albedo_vis and albedo_nir")
+    return given
+
+
+def clearsky(time, *, resolution=1000, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, albedo_nir=None,
+             land=None, albedo_fallback="LANDMAP", strict=False, grid=None, satellite="mtg", home=None):
+    """
+    Clear-sky GHI, DNI and CSR at a time, with no satellite image.
+
+    The clear-sky part of ``run``, which does not depend on the image: the cloud albedo is
+    the only thing computed from the image, so there is no ``CAL``. ``time`` is the start
+    time of the image to match, and everything else is as for ``run``: each pixel has the
+    scan time of its line, the sun position, the validity (twilight and beyond the limit on
+    the distance from the point below the satellite) and the albedo that it has in a run with
+    an image, so the ``CSR`` is exactly that of ``run``, and ``GHI`` equals ``CSR``. So a grid
+    that ``run`` cannot do, outside the view of the satellite, raises here too.
+
+    ``DNI`` is the clear-sky DNI, without the reduction for clouds that ``run`` applies.
+
+    Parameters
+    ----------
+    time : str, datetime, numpy.datetime64, or array-like of these
+        UTC start time of the image to match, or a series of such times. For a series the
+        times are run one by one, as for ``run``, and the tables are read once per month.
+    resolution : {500, 1000, 2000}, default 1000
+        The resolution in metres of the image to match (``image.attrs["resolution"]``).
+        The line of a pixel, and so its scan time, depends on it slightly, through rounding.
+        The default is that of the visible channels of MTG's pre-processed files.
+    aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land, albedo_fallback, strict, grid, satellite, home
+        As for ``run``.
+
+    Returns
+    -------
+    xarray.Dataset
+        As for ``run`` without ``CAL``: ``GHI``, ``DNI`` and ``CSR`` (``GHI`` equals
+        ``CSR``) with dims ``(lat, lon)`` for one time, ``(time, lat, lon)`` for a series.
+
+    Raises
+    ------
+    ValueError
+        If a time is repeated, or an input cannot be used, as for ``run``.
+
+    Examples
+    --------
+    >>> out = specmagic.clearsky("2026-06-21 12:00", aerosol=cams.aod550, grid=(52, 59, 6, 17, 0.025))
+    """
+    times = pd.DatetimeIndex(np.atleast_1d(pd.to_datetime(time)))
+    if times.has_duplicates:
+        raise ValueError("the same time is given twice")
+    home = Path(home) if home else default_home()
+    lat, lon = output_grid(home, satellite, grid)
+    given = _given_inputs(aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land)
+    session = _magic.Session(f"{home}/", satellite, albedo_fallback, grid_definition(grid) if grid is not None else None)
+    regridded = Regridded()
+
+    def run_one(when):
+        regridded.next_image()
+        return run_image(session, None, resolution, when.to_pydatetime().replace(tzinfo=None), None, given, lat, lon,
+                         strict, regridded)
+
+    runs = [run_one(when) for when in times]
+    if np.ndim(time) == 0:
+        return runs[0][0]
+    return join_series(runs, albedo_fallback)
+
+
 def run_image(session, counts, resolution, when, channel, given, lat, lon, strict, regridded):
     """
     One image through magic: the output as a Dataset, and the day pixel counts behind its
-    usage attributes.
+    usage attributes. Without counts, the clear-sky run at ``when``.
     """
     # An input that cannot be put on the output grid is handed to magic as a problem, which
     # falls back to the climatology, or stops the run if strict, as for the CLI's files
@@ -379,13 +446,16 @@ def run_image(session, counts, resolution, when, channel, given, lat, lon, stric
 
     arrays = {f.name: (np.ascontiguousarray(f.values, dtype=np.float32), f.attrs["provenance"])
               for f in fields.values()}
-    raw = session.run(channel, counts, resolution, (when.year, when.month, when.day, when.hour, when.minute),
-                      arrays, problems, strict)
-
-    out = xr.Dataset({name: (("lat", "lon"), raw[name], {"units": units}) for name, units in OUTPUT_UNITS.items()},
+    raw = (session.run(channel, counts, resolution, (when.year, when.month, when.day, when.hour, when.minute),
+                       arrays, problems, strict)
+           if counts is not None else
+           session.run_clearsky((when.year, when.month, when.day, when.hour, when.minute), resolution, arrays,
+                                problems, strict))
+    units = {name: unit for name, unit in OUTPUT_UNITS.items() if name in raw}
+    out = xr.Dataset({name: (("lat", "lon"), raw[name], {"units": unit}) for name, unit in units.items()},
                      coords={"lat": raw["lat"], "lon": raw["lon"], "time": np.datetime64(when, "ns")},
                      attrs=dict(raw["attributes"]))
-    for name in OUTPUT_UNITS:
+    for name in units:
         out[name].encoding["_FillValue"] = FILL
     return out, dict(raw["usage"])
 
@@ -408,6 +478,6 @@ def join_series(runs, albedo_fallback):
 
     for key in dict.fromkeys(key for ds, _ in runs for key in ds.attrs if key not in totals):
         out.coords[key] = ("time", [ds.attrs.get(key, "") for ds, _ in runs])
-    for name in OUTPUT_UNITS:
+    for name in out.data_vars:
         out[name].encoding["_FillValue"] = FILL
     return out

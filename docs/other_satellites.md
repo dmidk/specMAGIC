@@ -67,9 +67,12 @@ For example,
 ```bash
 [grids."1000"]
 angular_sampling_rad = 2.7943576e-5
+full_disk_pixels = 11136
 ```
 
 refers to 1km resolution at nadir and its corresponding grid sampling angle. Note that the spatial resolution in use -- in this case 1 km -- will be extracted directly from the `netcdf` file. This bit here is to translate the distance-resolution 1 km to the angular grid sampling distance shown above, which varies between satellites.
+
+`full_disk_pixels` is the number of lines and columns of the full disc at that resolution. It is only used by the clear-sky-only mode, which has no image to take the size from.
 
 Follow the `readme.md` for instructions to specify the satellite data file path and run in non-demo mode.
 

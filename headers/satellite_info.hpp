@@ -35,6 +35,10 @@ struct Metadata {
     // Available sampling grids for this satellite
     std::unordered_map<int, MAGIC_EXACT> angular_sampling;
 
+    // Pixels across the full disc (lines and columns) for each sampling grid; only needed
+    // to run without an image
+    std::unordered_map<int, int> full_disk_pixels;
+
     // available wavelengths for this satellite
     std::unordered_map<std::string, int> wavelengths;
 };
@@ -93,6 +97,9 @@ inline Metadata loadMetadata(const std::string& channel, const std::string& sate
             if (auto* grid = value.as_table()) {
                 if (auto sampling = (*grid)["angular_sampling_rad"].value<MAGIC_EXACT>()) {
                     metadata.angular_sampling[resolution] = *sampling;
+                }
+                if (auto pixels = (*grid)["full_disk_pixels"].value<int>()) {
+                    metadata.full_disk_pixels[resolution] = *pixels;
                 }
             }
         }

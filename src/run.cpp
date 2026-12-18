@@ -41,8 +41,9 @@ MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigne
 }
 
 MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoFallback albedo_fallback,
-    InputFields::Inputs& inputs) {
+    InputFields::Inputs& inputs, SkyMode mode) {
 
+    const bool clear_sky = mode == SkyMode::Clear;
     const MAGIC_EXACT satellite_longitude_deg = img.info.subsatellite_longitude_deg;
 
     if (tables.month != img.timestamp.month) {
@@ -72,6 +73,7 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
     // Allocate the radiation matrices
     MagicRun run(geo.nlat, geo.nlon);
     Output& radiation = run.radiation;
+    radiation.has_cal = !clear_sky;
 
     // Counters
     uint64_t day = 0;
@@ -198,15 +200,17 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                         // Correction for an FCI measuring fault
                         SunGeometry::correctZenithAngle(sun);
 
-                        // Calculate the CAL for this pixel
-                        MAGIC_REAL cal = effectiveCloudAlbedo(img, sun, climatologies, albedo_fallback, alb,
-                            modis, inputs, a, clim, line, column);
+                        // The clear sky index: 1 for clear sky, else from the CAL of this pixel
+                        MAGIC_REAL k = 1;
+                        if (!clear_sky) {
+                            MAGIC_REAL cal = effectiveCloudAlbedo(img, sun, climatologies, albedo_fallback, alb,
+                                modis, inputs, a, clim, line, column);
 
-                        // Put the CAL into the radiation matrix
-                        radiation.encodeCAL(cal, a);
+                            // Put the CAL into the radiation matrix
+                            radiation.encodeCAL(cal, a);
 
-                        // Get the clear sky index
-                        MAGIC_REAL k = Reflectivity::clearSkyIndex(cal);
+                            k = Reflectivity::clearSkyIndex(cal);
+                        }
 
                         MAGIC_REAL CSR = 0;
                         for (int band = KATO_MIN - 1; band < KATO_MAX; band++) {
@@ -240,7 +244,7 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                         }
 
                         // Wavelength correction for the cloudy sky
-                        wavelengthCorrectionCloudySky(lc, k, sc.GHI_spectral);
+                        if (!clear_sky) wavelengthCorrectionCloudySky(lc, k, sc.GHI_spectral);
 
                         // Per-pixel sum
                         MAGIC_REAL GHI = 0;
