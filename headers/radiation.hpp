@@ -83,6 +83,9 @@ struct Output {
     Matrix CAL;     // Effective cloud albedo
     Matrix CSR;     // Clear-sky Radiance
 
+    // False for clear-sky only, where CAL is not computed and not written
+    bool has_cal = true;
+
     Output(int rows, int cols)
         : GHI(rows, cols),
           DNI(rows, cols),
@@ -108,11 +111,13 @@ struct Output {
         writeToNetcdf(fname, geo, DNI, timestamp.year, timestamp.month, timestamp.day,
             seconds, variable_name, attributes);
 
-        variable_name = "CAL";
-        out = c.path+c.out_cal_path;
-        fname = makeFilename(timestamp, variable_name, out);
-        writeToNetcdf(fname, geo, CAL, timestamp.year, timestamp.month, timestamp.day,
-            seconds, variable_name, attributes);
+        if (has_cal) {
+            variable_name = "CAL";
+            out = c.path+c.out_cal_path;
+            fname = makeFilename(timestamp, variable_name, out);
+            writeToNetcdf(fname, geo, CAL, timestamp.year, timestamp.month, timestamp.day,
+                seconds, variable_name, attributes);
+        }
 
         variable_name = "CSR";
         out = c.path+c.out_clear_path;

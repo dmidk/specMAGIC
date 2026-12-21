@@ -337,3 +337,215 @@ def test_modis_is_the_fallback_under_the_albedo_input(case, modis):
 def test_cli_and_python_agree_with_modis_under_the_albedo_input(case, modis):
     assert_same(case, albedo_inputs(case), {"albedo": case.files["albedo"]},
                 albedo_fallback="MODIS-LANDMAP")
+
+
+## ------ Clear-sky only, without an image ------
+
+CLEAR_OUTPUTS = ("GHI", "DNI", "CSR")
+
+
+@pytest.fixture(scope="module")
+def clear_home(tmp_path_factory):
+    """A home with no image and no image list, as the clear-sky run needs none."""
+    return make_home(tmp_path_factory.mktemp("clear_home"))
+
+
+def run_cli_clearsky(home, files, time=START, **env_overrides):
+    env = {**os.environ, "SATELLITE": "mtg", "ALBEDO_FALLBACK": "LANDMAP", "STRICT_INPUTS": "0", "OMP_NUM_THREADS": "4",
+           "CLEARSKY_ONLY": "1", "CLEARSKY_TIME": str(time).replace("-", "").replace("T", "").replace(":", "")[:12],
+           "AEROSOL_FILE": str(files.get("aerosol", "")), "OZONE_FILE": str(files.get("ozone", "")),
+           "WATER_VAPOUR_FILE": str(files.get("water_vapour", "")), "ALBEDO_FILE": str(files.get("albedo", "")),
+           **env_overrides}
+    return subprocess.run([str(MAGIC), f"{home}/", "vis_06", "0"], cwd=home, env=env, capture_output=True, text=True)
+
+
+def read_cli_clearsky(home, time=START):
+    stamp = str(time).replace("-", "").replace("T", "").replace(":", "")
+    out = {}
+    for name in CLEAR_OUTPUTS:
+        with xr.open_dataset(home / "out" / name / f"{name}{stamp}.nc", mask_and_scale=False) as ds:
+            out[name] = ds[name].values[0]
+            attrs = dict(ds.attrs)
+    return out, attrs
+
+
+def clearsky(home, time=START, **kwargs):
+    return specmagic.clearsky(time, home=home, **kwargs)
+
+
+@pytest.mark.parametrize("with_inputs", [False, True])
+def test_clearsky_cli_and_python_agree(case, clear_home, with_inputs):
+    inputs = case.inputs if with_inputs else {}
+    files = case.files if with_inputs else {}
+    run_cli_clearsky(clear_home, files).check_returncode()
+    cli, cli_attrs = read_cli_clearsky(clear_home)
+    py = clearsky(clear_home, **inputs)
+
+    for name in CLEAR_OUTPUTS:
+        np.testing.assert_array_equal(np.asarray(py[name]), cli[name], err_msg=name)
+    assert py.attrs == cli_attrs
+    assert set(py.data_vars) == set(CLEAR_OUTPUTS)
+
+
+def test_clearsky_has_no_cal_and_ghi_is_csr(case, clear_home):
+    for path in (clear_home / "out" / "CAL").iterdir():
+        path.unlink()
+    run_cli_clearsky(clear_home, {}).check_returncode()
+    assert not list((clear_home / "out" / "CAL").iterdir())
+
+    py = clearsky(clear_home)
+    assert "CAL" not in py
+    np.testing.assert_array_equal(py.GHI.values, py.CSR.values)
+    assert (py.GHI.values > 0).any() and (py.DNI.values > 0).any()
+
+
+@pytest.mark.parametrize("when", ["2026-06-21 12:00:00", "2026-06-21 04:00:00", "2026-06-21 19:50:00"])
+@pytest.mark.parametrize("with_inputs", [False, True])
+def test_clearsky_matches_the_csr_of_the_image_run(case, clear_home, when, with_inputs):
+    # The scan time of a pixel is found from its position on the disc, not from its image line,
+    # so it differs by less than the time of one line (0.05 s): the CSR agrees to a count, and
+    # only a pixel on the edge of night or twilight could change state. At 04:00 and 19:50 the
+    # sun is low, so a wrong scan time would be seen
+    inputs = case.inputs if with_inputs else {}
+    image = case.image.assign_attrs(start_time=when)
+    with_image = specmagic.run(image, home=case.home, **inputs)
+    clear = clearsky(clear_home, when, **inputs)
+
+    csr, csr_image = clear.CSR.values.astype(int), with_image.CSR.values.astype(int)
+    assert np.abs(csr - csr_image).max() <= 1
+
+    invalid, invalid_image = clear.GHI.values == -1, with_image.GHI.values == -1
+    assert (invalid != invalid_image).sum() <= 2
+    assert ((csr > 0) != (csr_image > 0)).sum() <= 2
+
+    # GHI is CSR where the pixel is valid
+    valid = ~invalid & ~invalid_image
+    assert np.abs(clear.GHI.values[valid].astype(int) - csr_image[valid]).max() <= 1
+    assert clear.attrs == with_image.attrs
+
+
+def test_clearsky_scan_time_matters(case, clear_home):
+    # With the sun low, the 10 minutes of the scan are seen in the result
+    early = clearsky(clear_home, "2026-06-21 04:00:00")
+    later = clearsky(clear_home, "2026-06-21 04:10:00")
+    assert not np.array_equal(early.CSR.values, later.CSR.values)
+    assert (early.CSR.values > 0).any()
+
+
+def test_clearsky_dni_is_not_reduced_by_clouds(case, without_inputs, clear_home):
+    clear = clearsky(clear_home)
+    day = without_inputs.DNI.values > 0
+    assert day.any()
+    assert (clear.DNI.values[day] >= without_inputs.DNI.values[day]).all()
+    assert (clear.DNI.values[day] > without_inputs.DNI.values[day]).any()
+
+
+def test_clearsky_inputs_change_the_result(case, clear_home):
+    without = clearsky(clear_home)
+    with_inputs = clearsky(clear_home, **case.inputs)
+    assert not np.array_equal(with_inputs.GHI.values, without.GHI.values)
+    assert "aod_usage" in with_inputs.attrs
+
+
+def test_clearsky_series_is_each_time_in_turn(case, clear_home):
+    times = ["2026-06-21T12:00", "2026-06-21T17:00"]
+    out = clearsky(clear_home, times)
+    assert out.GHI.dims == ("time", "lat", "lon")
+    for i, time in enumerate(times):
+        np.testing.assert_array_equal(out.GHI.values[i], clearsky(clear_home, time).GHI.values)
+    with pytest.raises(ValueError, match="twice"):
+        clearsky(clear_home, [times[0], times[0]])
+
+
+def test_clearsky_is_invalid_beyond_the_limit_and_refuses_what_is_not_visible(clear_home):
+    # 75 degrees from the sub-satellite point is 1.3 rad, beyond the limit of 1.2, as for a run
+    # with an image; 100 degrees is not visible, which such a run refuses
+    py = clearsky(clear_home, grid=(0.0, 2.0, 75.0, 77.0, 1.0))
+    assert (py.GHI.values == -1).all()
+    with pytest.raises(RuntimeError, match="not visible"):
+        clearsky(clear_home, grid=(0.0, 2.0, 100.0, 102.0, 1.0))
+
+
+@pytest.mark.parametrize("time", ["", "2026062112", "2026-06-21", "202613211200", "202606211260"])
+def test_clearsky_cli_refuses_a_bad_time(clear_home, time):
+    result = run_cli_clearsky(clear_home, {}, CLEARSKY_TIME=time)
+    assert result.returncode != 0
+    assert "CLEARSKY_TIME" in result.stderr
+
+
+## The angle of the full disc, which gives the scan time without an image
+
+def home_with_toml(tmp_path_factory, name, edit):
+    """A home like clear_home, with the satellite's .toml changed by edit(text)."""
+    home = make_home(tmp_path_factory.mktemp(name))
+    (home / "satellites").unlink()
+    (home / "satellites").mkdir()
+    toml = (REPO / "satellites" / "mtg.toml").read_text()
+    changed = edit(toml)
+    assert changed != toml
+    (home / "satellites" / "mtg.toml").write_text(changed)
+    return home
+
+
+def set_full_disk_angle(value):
+    """Edits a toml to give full_disk_angle_rad the value, or to remove it (None)."""
+    def edit(text):
+        lines = [line for line in text.splitlines(keepends=True) if not line.startswith("full_disk_angle_rad")]
+        if value is not None:
+            index = next(i for i, line in enumerate(lines) if line.startswith("full_disk_scan_min"))
+            lines.insert(index + 1, f"full_disk_angle_rad = {value}\n")
+        return "".join(lines)
+    return edit
+
+
+def test_a_correct_full_disk_angle_gives_no_warning(clear_home):
+    result = run_cli_clearsky(clear_home, {})
+    result.check_returncode()
+    assert "Warning" not in result.stdout
+
+
+def test_missing_full_disk_angle_uses_the_limb_with_a_warning(tmp_path_factory, clear_home):
+    home = home_with_toml(tmp_path_factory, "no_angle", set_full_disk_angle(None))
+    result = run_cli_clearsky(home, {}, time="2026-06-21T04:00")
+    result.check_returncode()
+    assert "full_disk_angle_rad" in result.stdout and "Warning" in result.stdout
+
+    # The Earth's limb is a little less than the full disc, so the scan times are a few seconds
+    # off: the result is close to the real one, but not the same
+    fallback = read_cli_clearsky(home, "2026-06-21T04:00")[0]["CSR"].astype(int)
+    real = clearsky(clear_home, "2026-06-21 04:00:00").CSR.values.astype(int)
+    assert (fallback != real).any()
+    assert np.abs(fallback - real).max() <= 0.02 * real.max()
+    np.testing.assert_array_equal(fallback > 0, real > 0)
+
+
+@pytest.mark.parametrize("value", ["0.0", "-0.3", "0.05", "5.0", '"wide"'])
+def test_implausible_full_disk_angle_fails(tmp_path_factory, value):
+    home = home_with_toml(tmp_path_factory, "bad_angle", set_full_disk_angle(value))
+    with pytest.raises(RuntimeError, match="full_disk_angle_rad"):
+        clearsky(home)
+    result = run_cli_clearsky(home, {})
+    assert result.returncode != 0
+    assert "full_disk_angle_rad" in result.stderr
+
+
+def test_full_disk_angle_that_disagrees_with_the_image_fails(case, tmp_path_factory):
+    # A plausible angle, but not the lines x sampling of the image: 2% too large
+    home = home_with_toml(tmp_path_factory, "wrong_angle", set_full_disk_angle(0.3174))
+    with pytest.raises(RuntimeError, match="does not agree with the image"):
+        specmagic.run(case.image, home=home)
+
+    (home / "image_list.txt").write_text((case.home / "image_list.txt").read_text())
+    result = subprocess.run([str(MAGIC), f"{home}/", "vis_06", "0"], cwd=home, capture_output=True, text=True,
+                            env={**os.environ, "SATELLITE": "mtg", "OMP_NUM_THREADS": "4"})
+    assert result.returncode != 0
+    assert "does not agree with the image" in result.stderr
+
+
+def test_full_disk_angle_is_the_lines_times_the_sampling_of_every_resolution():
+    # What the .toml says is true of all of its grids, as docs/other_satellites.md describes
+    import tomllib
+    toml = tomllib.loads((REPO / "satellites" / "mtg.toml").read_text())
+    angle = toml["navigation"]["full_disk_angle_rad"]
+    for resolution, lines in {"500": 22272, "1000": 11136, "2000": 5568}.items():
+        assert angle == pytest.approx(lines * toml["grids"][resolution]["angular_sampling_rad"], rel=1e-6)

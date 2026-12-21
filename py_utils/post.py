@@ -9,7 +9,7 @@ figs_dir = str(sys.argv[2])
 
 extent = [float(x) for x in sys.argv[3:8]]
 
-products = ["CAL", "DNI", "GHI", "CSR"]
+products = sys.argv[8:] or ["CAL", "DNI", "GHI", "CSR"]
 
 for p in products: 
     plot_latest_product(p, data_dir/p, figs_dir, extent)

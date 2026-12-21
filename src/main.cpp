@@ -42,10 +42,29 @@ int main(int argc, char* argv[]) {
     // Get setup from the configuration file
     Config c = loadConfig("magic-config.asc", home);
 
+    // Clear-sky only: no satellite image, just the time given in CLEARSKY_TIME (YYYYMMDDHHMM, UTC)
+    const bool clear_sky = envFlag("CLEARSKY_ONLY");
+    const SkyMode mode = clear_sky ? SkyMode::Clear : SkyMode::Cloudy;
+
     // Read in the actual satellite image and its metadata
     Image img;
-    img.initfromFile(c.path+c.cloud_list);
-    img.readImage(channel, satelliteFromEnv(), home);
+    if (clear_sky) {
+        std::string when = envString("CLEARSKY_TIME");
+        if (when.size() != 12 || when.find_first_not_of("0123456789") != std::string::npos) {
+            fprintf(stderr, "CLEARSKY_ONLY needs CLEARSKY_TIME as YYYYMMDDHHMM (UTC), got '%s'.\n", when.c_str());
+            return 1;
+        }
+        DateTime time(std::stoi(when.substr(0, 4)), std::stoi(when.substr(4, 2)), std::stoi(when.substr(6, 2)),
+            std::stoi(when.substr(8, 2)), std::stoi(when.substr(10, 2)));
+        if (!time.valid() || time.month < 1 || time.day < 1) {
+            fprintf(stderr, "CLEARSKY_TIME '%s' is not a valid time.\n", when.c_str());
+            return 1;
+        }
+        img.forClearSky(satelliteFromEnv(), home, time);
+    } else {
+        img.initfromFile(c.path+c.cloud_list);
+        img.readImage(channel, satelliteFromEnv(), home);
+    }
 
     AlbedoFallback albedo_fallback = albedoFallbackFromEnv();
 
@@ -65,7 +84,7 @@ int main(int argc, char* argv[]) {
 
     MagicTables tables(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
         albedo_fallback == AlbedoFallback::MODIS);
-    MagicRun run = runMagic(c, img, geo, tables, albedo_fallback, inputs);
+    MagicRun run = runMagic(c, img, geo, tables, albedo_fallback, inputs, mode);
 
     // Output information to file, recording which input fields were used
     run.radiation.toFile(img.timestamp, geo, c, run.attributes);

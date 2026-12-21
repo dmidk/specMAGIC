@@ -67,6 +67,16 @@ struct Session {
     py::dict run(const std::string& channel, Counts counts, int resolution, std::tuple<int, int, int, int, int> start,
         const std::map<std::string, std::pair<Values, std::string>>& fields,
         const std::map<std::string, std::string>& problems, bool strict);
+
+    // Clear-sky only, with no image: GHI, DNI and CSR at the given time
+    py::dict runClearSky(std::tuple<int, int, int, int, int> start,
+        const std::map<std::string, std::pair<Values, std::string>>& fields,
+        const std::map<std::string, std::string>& problems, bool strict);
+
+private:
+    // What both runs do once the image is made
+    py::dict finish(Image& img, SkyMode mode, const std::map<std::string, std::pair<Values, std::string>>& fields,
+        const std::map<std::string, std::string>& problems, bool strict);
 };
 
 py::dict Session::run(const std::string& channel, Counts counts, int resolution,
@@ -81,6 +91,23 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
     img.fromArray(channel, satellite, home, counts.data(), static_cast<int>(counts.shape(0)),
         static_cast<int>(counts.shape(1)), resolution, DateTime(year, month, day, hour, minute));
 
+    return finish(img, SkyMode::Cloudy, fields, problems, strict);
+}
+
+py::dict Session::runClearSky(std::tuple<int, int, int, int, int> start,
+    const std::map<std::string, std::pair<Values, std::string>>& fields,
+    const std::map<std::string, std::string>& problems, bool strict) {
+
+    Image img;
+    auto [year, month, day, hour, minute] = start;
+    img.forClearSky(satellite, home, DateTime(year, month, day, hour, minute));
+
+    return finish(img, SkyMode::Clear, fields, problems, strict);
+}
+
+py::dict Session::finish(Image& img, SkyMode mode,
+    const std::map<std::string, std::pair<Values, std::string>>& fields,
+    const std::map<std::string, std::string>& problems, bool strict) {
 
     Geography geo = outputGrid(c, img.info.subsatellite_longitude_deg);
 
@@ -108,7 +135,7 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
             tables = std::make_unique<MagicTables>(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
                 albedo_fallback == AlbedoFallback::MODIS);
         }
-        return runMagic(c, img, geo, *tables, albedo_fallback, inputs);
+        return runMagic(c, img, geo, *tables, albedo_fallback, inputs, mode);
     }();
 
     // magic reports with printf; flush it now, so that it appears with the run in Python
@@ -131,7 +158,7 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
     py::dict out;
     out["GHI"] = toNumpy(result.radiation.GHI);
     out["DNI"] = toNumpy(result.radiation.DNI);
-    out["CAL"] = toNumpy(result.radiation.CAL);
+    if (mode == SkyMode::Cloudy) out["CAL"] = toNumpy(result.radiation.CAL);
     out["CSR"] = toNumpy(result.radiation.CSR);
     out["lat"] = toNumpy(geo.lat, geo.nlat);
     out["lon"] = toNumpy(geo.lon, geo.nlon);
@@ -147,7 +174,9 @@ PYBIND11_MODULE(_magic, m) {
         .def(py::init<const std::string&, const std::string&, const std::string&, std::optional<Grid>>(),
             py::arg("home"), py::arg("satellite"), py::arg("albedo_fallback"), py::arg("grid"))
         .def("run", &Session::run, py::arg("channel"), py::arg("counts"), py::arg("resolution"),
-            py::arg("start"), py::arg("fields"), py::arg("problems"), py::arg("strict"));
+            py::arg("start"), py::arg("fields"), py::arg("problems"), py::arg("strict"))
+        .def("run_clearsky", &Session::runClearSky, py::arg("start"), py::arg("fields"),
+            py::arg("problems"), py::arg("strict"));
     m.def("usage_summary",
         [](uint64_t input, uint64_t climatology, uint64_t clipped, uint64_t water,
            std::optional<std::string> albedo_fallback) {

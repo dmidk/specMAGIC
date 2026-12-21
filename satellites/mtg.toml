@@ -5,6 +5,7 @@ name = "MTG"
 satellite_radius_km = 42164.0
 subsatellite_longitude_deg = 0.0
 full_disk_scan_min = 10.0
+full_disk_angle_rad = 0.3111797
 
 [orientation]
 flip_vertical = true
