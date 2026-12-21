@@ -68,9 +68,8 @@ struct Session {
         const std::map<std::string, std::pair<Values, std::string>>& fields,
         const std::map<std::string, std::string>& problems, bool strict);
 
-    // Clear-sky only, with no image: GHI, DNI and CSR at the given time, for the lines and scan
-    // times of an image of the given resolution
-    py::dict runClearSky(std::tuple<int, int, int, int, int> start, int resolution,
+    // Clear-sky only, with no image: GHI, DNI and CSR at the given time
+    py::dict runClearSky(std::tuple<int, int, int, int, int> start,
         const std::map<std::string, std::pair<Values, std::string>>& fields,
         const std::map<std::string, std::string>& problems, bool strict);
 
@@ -95,13 +94,13 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
     return finish(img, SkyMode::Cloudy, fields, problems, strict);
 }
 
-py::dict Session::runClearSky(std::tuple<int, int, int, int, int> start, int resolution,
+py::dict Session::runClearSky(std::tuple<int, int, int, int, int> start,
     const std::map<std::string, std::pair<Values, std::string>>& fields,
     const std::map<std::string, std::string>& problems, bool strict) {
 
     Image img;
     auto [year, month, day, hour, minute] = start;
-    img.forClearSky(satellite, home, DateTime(year, month, day, hour, minute), resolution);
+    img.forClearSky(satellite, home, DateTime(year, month, day, hour, minute));
 
     return finish(img, SkyMode::Clear, fields, problems, strict);
 }
@@ -176,7 +175,7 @@ PYBIND11_MODULE(_magic, m) {
             py::arg("home"), py::arg("satellite"), py::arg("albedo_fallback"), py::arg("grid"))
         .def("run", &Session::run, py::arg("channel"), py::arg("counts"), py::arg("resolution"),
             py::arg("start"), py::arg("fields"), py::arg("problems"), py::arg("strict"))
-        .def("run_clearsky", &Session::runClearSky, py::arg("start"), py::arg("resolution"), py::arg("fields"),
+        .def("run_clearsky", &Session::runClearSky, py::arg("start"), py::arg("fields"),
             py::arg("problems"), py::arg("strict"));
     m.def("usage_summary",
         [](uint64_t input, uint64_t climatology, uint64_t clipped, uint64_t water,

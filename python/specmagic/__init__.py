@@ -366,18 +366,27 @@ def _given_inputs(aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land):
     return given
 
 
-def clearsky(time, *, resolution=1000, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, albedo_nir=None,
+def clearsky(time, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, albedo_nir=None,
              land=None, albedo_fallback="LANDMAP", strict=False, grid=None, satellite="mtg", home=None):
     """
     Clear-sky GHI, DNI and CSR at a time, with no satellite image.
 
     The clear-sky part of ``run``, which does not depend on the image: the cloud albedo is
     the only thing computed from the image, so there is no ``CAL``. ``time`` is the start
-    time of the image to match, and everything else is as for ``run``: each pixel has the
-    scan time of its line, the sun position, the validity (twilight and beyond the limit on
-    the distance from the point below the satellite) and the albedo that it has in a run with
-    an image, so the ``CSR`` is exactly that of ``run``, and ``GHI`` equals ``CSR``. So a grid
-    that ``run`` cannot do, outside the view of the satellite, raises here too.
+    time of the image to match, and everything else is as for ``run``: the sun position, the
+    validity (twilight and beyond the limit on the distance from the point below the
+    satellite) and the albedo of each pixel. ``CSR`` is that of ``run`` for an image of that
+    time, and ``GHI`` equals ``CSR`` (where the pixel is valid). A grid that ``run`` cannot do,
+    outside the view of the satellite, raises here too.
+
+    The one difference is the scan time of a pixel, which the satellite takes some minutes
+    to reach. ``run`` finds it from the image line of the pixel; without an image it is
+    found from the pixel's position on the disc: the fraction of the full disc scanned before
+    it, from ``full_disk_angle_rad`` in ``satellites/<name>.toml``, times
+    ``full_disk_scan_min``. This differs from the image line's by less than the time of one
+    line (0.05 s). If the toml has no ``full_disk_angle_rad``, the angle of the Earth's limb
+    is used with a warning, which is a few seconds off for MTG. A given value that does not
+    agree with the images raises; see ``docs/other_satellites.md`` for how to find it.
 
     ``DNI`` is the clear-sky DNI, without the reduction for clouds that ``run`` applies.
 
@@ -386,10 +395,6 @@ def clearsky(time, *, resolution=1000, aerosol=None, ozone=None, water_vapour=No
     time : str, datetime, numpy.datetime64, or array-like of these
         UTC start time of the image to match, or a series of such times. For a series the
         times are run one by one, as for ``run``, and the tables are read once per month.
-    resolution : {500, 1000, 2000}, default 1000
-        The resolution in metres of the image to match (``image.attrs["resolution"]``).
-        The line of a pixel, and so its scan time, depends on it slightly, through rounding.
-        The default is that of the visible channels of MTG's pre-processed files.
     aerosol, ozone, water_vapour, albedo_vis, albedo_nir, land, albedo_fallback, strict, grid, satellite, home
         As for ``run``.
 
@@ -403,6 +408,9 @@ def clearsky(time, *, resolution=1000, aerosol=None, ozone=None, water_vapour=No
     ------
     ValueError
         If a time is repeated, or an input cannot be used, as for ``run``.
+    RuntimeError
+        If a point of the grid is not visible from the satellite, or if the satellite's
+        ``full_disk_angle_rad`` is not a plausible angle.
 
     Examples
     --------
@@ -419,7 +427,7 @@ def clearsky(time, *, resolution=1000, aerosol=None, ozone=None, water_vapour=No
 
     def run_one(when):
         regridded.next_image()
-        return run_image(session, None, resolution, when.to_pydatetime().replace(tzinfo=None), None, given, lat, lon,
+        return run_image(session, None, None, when.to_pydatetime().replace(tzinfo=None), None, given, lat, lon,
                          strict, regridded)
 
     runs = [run_one(when) for when in times]
@@ -449,8 +457,7 @@ def run_image(session, counts, resolution, when, channel, given, lat, lon, stric
     raw = (session.run(channel, counts, resolution, (when.year, when.month, when.day, when.hour, when.minute),
                        arrays, problems, strict)
            if counts is not None else
-           session.run_clearsky((when.year, when.month, when.day, when.hour, when.minute), resolution, arrays,
-                                problems, strict))
+           session.run_clearsky((when.year, when.month, when.day, when.hour, when.minute), arrays, problems, strict))
     units = {name: unit for name, unit in OUTPUT_UNITS.items() if name in raw}
     out = xr.Dataset({name: (("lat", "lon"), raw[name], {"units": unit}) for name, unit in units.items()},
                      coords={"lat": raw["lat"], "lon": raw["lon"], "time": np.datetime64(when, "ns")},

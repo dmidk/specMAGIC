@@ -17,7 +17,6 @@ MTG_RAW_DIR="${MTG_RAW_DIR:-}"
 ALBEDO_FALLBACK="${ALBEDO_FALLBACK:-LANDMAP}"
 STRICT_INPUTS="${STRICT_INPUTS:-0}"   # 1 = stop if a given input file is not usable, instead of warning
 CLEARSKY_ONLY="${CLEARSKY_ONLY:-0}"   # 1 = clear-sky only, without a satellite image (see --clearsky-only)
-CLEARSKY_RESOLUTION="${CLEARSKY_RESOLUTION:-1000}"   # resolution (m) of the image that clear-sky only matches
 # Optional input fields for the time of the image, one NetCDF file per table on the output grid
 # (see docs/inputs.md). Pixels without a value in them use the climatology.
 AEROSOL_FILE="${AEROSOL_FILE:-}"
@@ -34,11 +33,9 @@ usage() {
     echo "Options:"
     echo "  --ref-time TIME       Reference time (not available in demo mode)"
     echo "  --clearsky-only       Only the clear-sky GHI, DNI and CSR at --ref-time, without a satellite"
-    echo "                        image: no MTG data is needed, and there is no CAL. The CSR is that of a"
-    echo "                        run with the image, including the scan time of each pixel."
-    echo "                        --channel and --demo do not apply"
-    echo "  --resolution METRES   With --clearsky-only: the resolution of the image to match, 500, 1000"
-    echo "                        or 2000 (default: $CLEARSKY_RESOLUTION, that of vis_06)"
+    echo "                        image: no MTG data is needed, and there is no CAL. The scan time of each"
+    echo "                        pixel is estimated from its position on the disc (within 0.05 s of a"
+    echo "                        run with the image). --channel and --demo do not apply"
     echo "  --channel CHANNEL     Satellite channel (default: $CHANNEL). Options: vis_04 vis_05 vis_06 vis_08 vis_09 nir_13 nir_16 nir_22 ir_38 wv_63 wv_73 ir_87 ir_97 ir_105 ir_123 ir_133"
     echo "  --albedo-fallback ALBEDO_FALLBACK"
     echo "                        The albedo where there is no albedo input (default: $ALBEDO_FALLBACK)."
@@ -129,11 +126,6 @@ while [[ $# -gt 0 ]]; do
         --clearsky-only)
             CLEARSKY_ONLY=1
             shift
-            ;;
-
-        --resolution)
-            CLEARSKY_RESOLUTION="$2"
-            shift 2
             ;;
 
         --ref-time)
@@ -227,15 +219,6 @@ if [[ "$CLEARSKY_ONLY" == "1" ]]; then
         echo "Error: --ref-time must be specified with --clearsky-only."
         exit 1
     fi
-
-    case "$CLEARSKY_RESOLUTION" in
-        500|1000|2000)
-            ;;
-        *)
-            echo "Error: invalid resolution '$CLEARSKY_RESOLUTION'. Valid options are: 500, 1000, 2000."
-            exit 1
-            ;;
-    esac
 
 elif [[ "$DEMO" -eq 1 ]]; then
 
@@ -367,7 +350,7 @@ export OMP_NUM_THREADS=8
 export AEROSOL_FILE OZONE_FILE WATER_VAPOUR_FILE ALBEDO_FILE STRICT_INPUTS
 export ALBEDO_FALLBACK=$ALBEDO_FALLBACK
 if [[ "$CLEARSKY_ONLY" == "1" ]]; then
-    export CLEARSKY_ONLY CLEARSKY_RESOLUTION
+    export CLEARSKY_ONLY
     export CLEARSKY_TIME=$(date +"%Y%m%d%H%M" --date="$REF_TIME")
 fi
 echo "Calling magic..."

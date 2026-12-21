@@ -43,7 +43,6 @@ int main(int argc, char* argv[]) {
     Config c = loadConfig("magic-config.asc", home);
 
     // Clear-sky only: no satellite image, just the time given in CLEARSKY_TIME (YYYYMMDDHHMM, UTC)
-    // and the resolution of the images to match in CLEARSKY_RESOLUTION (m, default 1000)
     const bool clear_sky = envFlag("CLEARSKY_ONLY");
     const SkyMode mode = clear_sky ? SkyMode::Clear : SkyMode::Cloudy;
 
@@ -61,13 +60,7 @@ int main(int argc, char* argv[]) {
             fprintf(stderr, "CLEARSKY_TIME '%s' is not a valid time.\n", when.c_str());
             return 1;
         }
-        std::string resolution_text = envString("CLEARSKY_RESOLUTION");
-        if (resolution_text.empty()) resolution_text = "1000";
-        if (resolution_text.find_first_not_of("0123456789") != std::string::npos) {
-            fprintf(stderr, "CLEARSKY_RESOLUTION must be a number of metres, got '%s'.\n", resolution_text.c_str());
-            return 1;
-        }
-        img.forClearSky(satelliteFromEnv(), home, time, std::stoi(resolution_text));
+        img.forClearSky(satelliteFromEnv(), home, time);
     } else {
         img.initfromFile(c.path+c.cloud_list);
         img.readImage(channel, satelliteFromEnv(), home);

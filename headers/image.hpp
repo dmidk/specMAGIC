@@ -116,21 +116,16 @@ struct Image {
         set_timestamp(start);
     }
 
-    // No image, for clear-sky only: the satellite's navigation for a full disc of the given
-    // resolution (m), so that each pixel has the line, and with it the scan time, that it has in
-    // an image of that resolution, and a start time
-    void forClearSky(const std::string& satellite, const std::string& home, const DateTime& time, int resolution) {
+    // No image, for clear-sky only: the satellite's navigation and a start time. The scan time of
+    // each pixel then comes from its position on the disc (Satellite::scanFraction)
+    void forClearSky(const std::string& satellite, const std::string& home, const DateTime& time) {
 
         info = loadMetadata("", satellite, home);
 
-        auto it = info.full_disk_pixels.find(resolution);
-        if (it == info.full_disk_pixels.end()) {
-            throw std::runtime_error(
-                "No full_disk_pixels configured for resolution " + std::to_string(resolution) + " m in "
-                + satellite + ".toml");
+        if (!info.full_disk_angle_rad) {
+            warnNoFullDiskAngle(satellite);
         }
 
-        setGrid(it->second, it->second, resolution);
         set_timestamp(time);
     }
 
@@ -153,6 +148,34 @@ private:
         }
 
         info.angular_sampling_rad = it->second;
+
+        // The angle of the full disc is not needed to read an image, but a given one must agree
+        // with it: the scan time of a clear-sky run depends on it
+        if (info.full_disk_angle_rad) {
+            const MAGIC_EXACT image_angle = info.num_lines * info.angular_sampling_rad;
+            if (std::abs(image_angle - *info.full_disk_angle_rad) > FULL_DISK_ANGLE_TOLERANCE * image_angle) {
+                throw std::runtime_error(
+                    "full_disk_angle_rad = " + std::to_string(*info.full_disk_angle_rad) + " in the satellite's "
+                    ".toml does not agree with the image: " + std::to_string(info.num_lines) + " lines x "
+                    "angular_sampling_rad " + std::to_string(info.angular_sampling_rad) + " = "
+                    + std::to_string(image_angle) + ". It is the number of lines of the full-disc image times "
+                    "angular_sampling_rad (see docs/other_satellites.md); correct it, or remove it to use the "
+                    "angle of the Earth's limb instead.");
+            }
+        }
+    }
+
+    // Said once per run, as a series of images would repeat it
+    static void warnNoFullDiskAngle(const std::string& satellite) {
+
+        static bool said = false;
+        if (said) return;
+        said = true;
+
+        printf("Warning: %s.toml has no navigation.full_disk_angle_rad, so the scan time of each pixel is "
+               "estimated from the angle of the Earth's limb, which is a few seconds off. It is the number "
+               "of lines of the full-disc image times angular_sampling_rad; see docs/other_satellites.md.\n",
+               satellite.c_str());
     }
 
     // Parses YYYYMMDDHHMM (seconds ignored if present)

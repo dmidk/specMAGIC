@@ -5,6 +5,7 @@ name = "MTG"
 satellite_radius_km = 42164.0
 subsatellite_longitude_deg = 0.0
 full_disk_scan_min = 10.0
+full_disk_angle_rad = 0.3111797
 
 [orientation]
 flip_vertical = true
@@ -12,15 +13,12 @@ flip_horizontal = false
 
 [grids."1000"]
 angular_sampling_rad = 2.7943576e-5
-full_disk_pixels = 11136
 
 [grids."2000"]
 angular_sampling_rad = 5.5887153e-5
-full_disk_pixels = 5568
 
 [grids."500"]
 angular_sampling_rad = 1.3971788e-5
-full_disk_pixels = 22272
 
 [channels]
 vis_04 = 440

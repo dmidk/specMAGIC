@@ -125,18 +125,28 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                 Area a;
                 a.makeArea(geo, pix, satellite_longitude_deg);
 
-                // Get the pixel position in line and columns
-                unsigned int col, lin;
-
                 MAGIC_EXACT lon_for_projection = a.lon - (satellite_longitude_deg / RADTODEGREE);
-                Satellite::geo2Image(a.lat, lon_for_projection, img.info, col, lin);
 
-                int line = lin; int column = col;
-                if (img.info.flip_vertical) line = Satellite::flipVertical(lin, img.info.num_lines);
-                if (img.info.flip_horizontal) column = Satellite::flipHorizontal(col, img.info.num_columns);
+                // Position in the image, and the time at which the satellite scans it (as
+                // experienced by satellite). Without an image, the time is that of the pixel's
+                // position on the disc
+                int line = 0, column = 0;
+                MAGIC_EXACT UTC_time;
 
-                // Get the time (as experienced by satellite)
-                MAGIC_EXACT UTC_time = Satellite::calcObsTime(line, img.info, img.timestamp);
+                if (clear_sky) {
+                    UTC_time = Satellite::calcObsTimeFromFraction(
+                        Satellite::scanFraction(a.lat, lon_for_projection, img.info), img.info, img.timestamp);
+                } else {
+                    // Get the pixel position in line and columns
+                    unsigned int col, lin;
+                    Satellite::geo2Image(a.lat, lon_for_projection, img.info, col, lin);
+
+                    line = lin; column = col;
+                    if (img.info.flip_vertical) line = Satellite::flipVertical(lin, img.info.num_lines);
+                    if (img.info.flip_horizontal) column = Satellite::flipHorizontal(col, img.info.num_columns);
+
+                    UTC_time = Satellite::calcObsTime(line, img.info, img.timestamp);
+                }
 
                 // Calculate all the other sun geometry things
                 SolarParameters sun = SunGeometry::solarParameters(img.timestamp, UTC_time, a);
