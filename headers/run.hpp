@@ -63,5 +63,14 @@ Geography outputGrid(Config& c, MAGIC_EXACT subsatellite_longitude_deg);
 // have been loaded or set for that grid (InputFields::Inputs::load or set).
 // The tables must be those of the image's month, with MODIS loaded if albedo_fallback is MODIS.
 // albedo_fallback is the albedo where there is no albedo input: the land-use or MODIS albedo.
+// night_ir, when given (issue #41, nightMAGIC), is the wv_63 and wv_73 images: night pixels
+// then get a PseudoCAL from their brightness-temperature difference, instead of being left at 0.
+struct NightInfrared {
+    Image* wv63 = nullptr;
+    Image* wv73 = nullptr;
+
+    bool available() const { return wv63 != nullptr && wv73 != nullptr; }
+};
+
 MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoFallback albedo_fallback,
-    InputFields::Inputs& inputs);
+    InputFields::Inputs& inputs, NightInfrared night_ir = {});

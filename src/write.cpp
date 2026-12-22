@@ -3,7 +3,7 @@
 namespace {
 
 const char* unitsForVariable(const std::string& name) {
-    if (name == "CAL") return "%";
+    if (name == "CAL" || name == "PseudoCAL") return "%";
     return "W m-2";
 }
 

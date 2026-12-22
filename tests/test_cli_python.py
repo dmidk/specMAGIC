@@ -337,3 +337,100 @@ def test_modis_is_the_fallback_under_the_albedo_input(case, modis):
 def test_cli_and_python_agree_with_modis_under_the_albedo_input(case, modis):
     assert_same(case, albedo_inputs(case), {"albedo": case.files["albedo"]},
                 albedo_fallback="MODIS-LANDMAP")
+
+
+## ------ PseudoCAL at night, from wv_63/wv_73 (issue #41, nightMAGIC) ------
+
+NIGHT_START = np.datetime64("2026-06-21T00:00")
+
+
+def make_wv(value, channel, start=NIGHT_START):
+    """A full disc of brightness temperature, constant at value Kelvin."""
+    bt = np.full((PIXELS, PIXELS), value, dtype=np.float32)
+    return xr.DataArray(bt, dims=("y", "x"), name=channel,
+                        attrs={"resolution": RESOLUTION, "calibration": "brightness_temperature",
+                               "start_time": str(start).replace("T", " ") + ":00"})
+
+
+def make_night_image():
+    """The same image as make_image, at midnight, so every pixel is night."""
+    return make_image().assign_attrs(start_time=str(NIGHT_START).replace("T", " ") + ":00")
+
+
+@pytest.fixture(scope="module")
+def night_case(tmp_path_factory):
+    """A home with a midnight image, over the same grid as case."""
+    home = make_home(tmp_path_factory.mktemp("night_home"))
+    image = make_night_image()
+    image_path = specmagic.write_image(image, home)
+    (home / "image_list.txt").write_text(f"{image_path}\n")
+    return SimpleNamespace(home=home, image=image)
+
+
+def write_wv_list(home, value, channel, list_name):
+    """A wv_63/wv_73 image file and the list file naming it, as the CLI expects."""
+    path = specmagic.write_image(make_wv(value, channel), home)
+    list_path = home / list_name
+    list_path.write_text(f"{path}\n")
+    return list_path
+
+
+def test_night_pseudocal_cli_and_python_agree(night_case):
+    wv63_list = write_wv_list(night_case.home, 255.0, "wv_63", "wv63_list.txt")   # dBT = -5
+    wv73_list = write_wv_list(night_case.home, 260.0, "wv_73", "wv73_list.txt")
+
+    env = {**os.environ, "SATELLITE": "mtg", "ALBEDO_FALLBACK": "LANDMAP", "STRICT_INPUTS": "0",
+           "OMP_NUM_THREADS": "4", "WV063_LIST": str(wv63_list), "WV073_LIST": str(wv73_list)}
+    subprocess.run([str(MAGIC), f"{night_case.home}/", "vis_06", "0"], cwd=night_case.home, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+
+    stamp = str(NIGHT_START).replace("-", "").replace("T", "").replace(":", "")
+    with xr.open_dataset(night_case.home / "out" / "CAL" / f"PseudoCAL{stamp}.nc", mask_and_scale=False) as ds:
+        cli_pseudo_cal = ds["PseudoCAL"].values[0]
+
+    py = specmagic.run(night_case.image, wv_63=make_wv(255.0, "wv_63"), wv_73=make_wv(260.0, "wv_73"),
+                       home=night_case.home)
+
+    np.testing.assert_array_equal(py.PseudoCAL.values, cli_pseudo_cal)
+    assert (py.PseudoCAL.values == 45).all()
+    assert (py.GHI.values == 0).all()
+    assert (py.CAL.values == 0).all()
+
+
+def test_night_pseudocal_without_ir_stays_zero(night_case):
+    py = specmagic.run(night_case.image, home=night_case.home)
+    assert (py.PseudoCAL.values == 0).all()
+
+
+def test_pseudocal_is_zero_by_day(case):
+    py = specmagic.run(case.image, wv_63=make_wv(255.0, "wv_63", START), wv_73=make_wv(260.0, "wv_73", START),
+                       home=case.home)
+    assert (py.PseudoCAL.values == 0).all()
+
+
+@pytest.mark.parametrize("bt63, bt73, expected", [
+    (230.0, 260.0, 0),    # dBT = -30, clipped to the minimum
+    (250.0, 260.0, 0),    # dBT = -10, exactly the minimum bound
+    (255.0, 260.0, 45),   # dBT = -5, midway through the linear regime
+    (261.0, 260.0, 100),  # dBT = 1, exactly the maximum bound
+    (262.0, 260.0, 100),  # dBT = 2, clipped to the maximum
+])
+def test_pseudocal_formula_bounds(night_case, bt63, bt73, expected):
+    py = specmagic.run(night_case.image, wv_63=make_wv(bt63, "wv_63"), wv_73=make_wv(bt73, "wv_73"),
+                       home=night_case.home)
+    assert (py.PseudoCAL.values == expected).all()
+
+
+def test_pseudocal_is_undefined_without_data(night_case):
+    # A missing pixel packs to the same count in both channels, so their difference would
+    # otherwise be spuriously 0 (mid-range), rather than a safe "no data" sentinel
+    nodata = xr.DataArray(np.full((PIXELS, PIXELS), np.nan, dtype=np.float32), dims=("y", "x"), name="wv_63",
+                          attrs={"resolution": RESOLUTION, "calibration": "brightness_temperature",
+                                 "start_time": str(NIGHT_START).replace("T", " ") + ":00"})
+    py = specmagic.run(night_case.image, wv_63=nodata, wv_73=make_wv(260.0, "wv_73"), home=night_case.home)
+    assert (py.PseudoCAL.values == -1).all()
+
+
+def test_wv63_and_wv73_must_be_given_together(night_case):
+    with pytest.raises(ValueError, match="wv_63 and wv_73 must be given together"):
+        specmagic.run(night_case.image, wv_63=make_wv(255.0, "wv_63"), home=night_case.home)

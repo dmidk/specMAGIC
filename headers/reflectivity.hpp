@@ -41,3 +41,11 @@ namespace Reflectivity {
 
 MAGIC_REAL effectiveCloudAlbedo(Image& img, SolarParameters sun, Climate& climatologies, AlbedoFallback albedo_fallback, GroundAlbedo& alb,
     const ModisBrdf::ModisBrdfAlbedo& modis, const InputFields::Inputs& inputs, Area a, PixelClimate& clim, int line, int col);
+
+// A rough nighttime substitute for CAL (issue #41, nightMAGIC), from the brightness
+// temperature difference between the wv_63 and wv_73 channels at this pixel. See Richard
+// Mueller's Thunderstorm Nowcasting method: https://doi.org/10.3390/atmos15040499
+// Returns a negative value (outside the usual [0, 1]) if either channel has no data at this
+// pixel (PSEUDOCAL_NO_DATA_COUNT), rather than the spurious mid-range value their matching
+// fill counts would otherwise produce.
+MAGIC_REAL pseudoCloudAlbedo(Image& wv63, Image& wv73, int line63, int col63, int line73, int col73);

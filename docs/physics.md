@@ -24,6 +24,41 @@ The MAGIC code calculates irradiance values in bins of Kato wavelength bands. [T
 
 In principle, it should be possible to to resolve the GHI at arbitrarily small spectral intervals (dependent on sufficient memory). However, spectrally resolved input data are not always easy to find and are often given in the Kato wavelength bands.
 
+## PseudoCAL at night (nightMAGIC)
+
+CAL (effective cloud albedo) is computed from visible-channel reflectance, normalised by the
+cosine of the solar zenith angle, so it is meaningless once the sun sets: at night, CAL and
+GHI are simply 0 ([issue #41](https://github.com/dmidk/specMAGIC/issues/41)).
+
+`PseudoCAL` is a rough nighttime substitute, output alongside CAL and CSR (0 everywhere but
+at night). It follows Richard Mueller's Thunderstorm Nowcasting (TSnow) method, described in
+[Mueller et al. 2024](https://doi.org/10.3390/atmos15040499): TSnow normalises the Kelvin
+difference between two infrared window/water-vapour channels to a 0-1 range, as a rough proxy
+for cloud top height/opacity. Here that is:
+
+```
+dBT = BT(wv_63) - BT(wv_73)                 // 6.3 um - 7.3 um, in Kelvin
+PseudoCAL = 100 * clip((dBT + 10) / 11, 0, 1)  // same 0-100% scale as CAL
+```
+
+TSnow itself uses a wider upper bound (max=4 Kelvin) to emphasise overshooting storm tops; for
+a general cloud-albedo proxy, max=1 is used instead, per Richard's recommendation. This is only
+a rough proxy: thin cirrus, fog, and optically thin low clouds are often missed.
+
+`wv_63`/`wv_73` are read the same way as the main channel: two extra images of the same scan,
+projected onto the output grid per pixel (`src/reflectivity.cpp:pseudoCloudAlbedo`). They are
+optional — a run without them leaves PseudoCAL at 0, as before. The CLI takes them as two more
+list files, `WV063_LIST`/`WV073_LIST` (env vars, mirroring `cloud_list`); the Python API takes
+them as `wv_63`/`wv_73` DataArrays loaded with `calibration="brightness_temperature"` (satpy's
+`fci_l1c_nc` reader supports this directly for wv_63/wv_73, so no custom calibration is needed).
+
+If `wv_63`/`wv_73` are a crop that does not cover the whole output grid (e.g. a regional zarr
+archive), the pixels outside their coverage pack to the same "no data" count in both channels,
+which would otherwise read as a spurious mid-range `dBT` of 0 instead of a safe extreme.
+`pseudoCloudAlbedo` checks for this (`PSEUDOCAL_NO_DATA_COUNT`) and reports those pixels as
+`CAL_UNDEFINED` (-1, the same `_FillValue` every output variable already uses), rather than a
+misleadingly "cloudy" PseudoCAL.
+
 ## Land classes
 
 The land class input data use some potentially cryptic codes which are handcoded into the program. The `Reflectivity` namespace contains several arrays that look like the below.

@@ -64,23 +64,45 @@ struct Session {
         : home(home), satellite(satellite), albedo_fallback(parseAlbedoFallback(fallback_name)),
           c(config(home, grid)) {}
 
+    // Images of wv_63 and wv_73 (channel, counts, resolution), for PseudoCAL at night
+    // (issue #41, nightMAGIC); both or neither
+    using NightImage = std::tuple<std::string, Counts, int>;
+
     py::dict run(const std::string& channel, Counts counts, int resolution, std::tuple<int, int, int, int, int> start,
         const std::map<std::string, std::pair<Values, std::string>>& fields,
-        const std::map<std::string, std::string>& problems, bool strict);
+        const std::map<std::string, std::string>& problems, bool strict,
+        std::optional<NightImage> wv63 = std::nullopt, std::optional<NightImage> wv73 = std::nullopt);
 };
 
 py::dict Session::run(const std::string& channel, Counts counts, int resolution,
     std::tuple<int, int, int, int, int> start,
     const std::map<std::string, std::pair<Values, std::string>>& fields,
-    const std::map<std::string, std::string>& problems, bool strict) {
+    const std::map<std::string, std::string>& problems, bool strict,
+    std::optional<Session::NightImage> wv63, std::optional<Session::NightImage> wv73) {
 
     if (counts.ndim() != 2) throw std::invalid_argument("the image must be 2-D (y, x)");
 
     Image img;
     auto [year, month, day, hour, minute] = start;
+    DateTime when(year, month, day, hour, minute);
     img.fromArray(channel, satellite, home, counts.data(), static_cast<int>(counts.shape(0)),
-        static_cast<int>(counts.shape(1)), resolution, DateTime(year, month, day, hour, minute));
+        static_cast<int>(counts.shape(1)), resolution, when);
 
+    // wv_63 and wv_73, at the same time as the main image, if both are given
+    Image wv63_img, wv73_img;
+    NightInfrared night_ir;
+    if (wv63 && wv73) {
+        auto load = [&](const Session::NightImage& spec, Image& into) {
+            const auto& [ir_channel, ir_counts, ir_resolution] = spec;
+            if (ir_counts.ndim() != 2) throw std::invalid_argument("wv63/wv73 must be 2-D (y, x)");
+            into.fromArray(ir_channel, satellite, home, ir_counts.data(), static_cast<int>(ir_counts.shape(0)),
+                static_cast<int>(ir_counts.shape(1)), ir_resolution, when);
+        };
+        load(*wv63, wv63_img);
+        load(*wv73, wv73_img);
+        night_ir.wv63 = &wv63_img;
+        night_ir.wv73 = &wv73_img;
+    }
 
     Geography geo = outputGrid(c, img.info.subsatellite_longitude_deg);
 
@@ -108,7 +130,7 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
             tables = std::make_unique<MagicTables>(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
                 albedo_fallback == AlbedoFallback::MODIS);
         }
-        return runMagic(c, img, geo, *tables, albedo_fallback, inputs);
+        return runMagic(c, img, geo, *tables, albedo_fallback, inputs, night_ir);
     }();
 
     // magic reports with printf; flush it now, so that it appears with the run in Python
@@ -133,6 +155,7 @@ py::dict Session::run(const std::string& channel, Counts counts, int resolution,
     out["DNI"] = toNumpy(result.radiation.DNI);
     out["CAL"] = toNumpy(result.radiation.CAL);
     out["CSR"] = toNumpy(result.radiation.CSR);
+    out["PseudoCAL"] = toNumpy(result.radiation.PseudoCAL);
     out["lat"] = toNumpy(geo.lat, geo.nlat);
     out["lon"] = toNumpy(geo.lon, geo.nlon);
     out["attributes"] = attributes;
@@ -147,7 +170,8 @@ PYBIND11_MODULE(_magic, m) {
         .def(py::init<const std::string&, const std::string&, const std::string&, std::optional<Grid>>(),
             py::arg("home"), py::arg("satellite"), py::arg("albedo_fallback"), py::arg("grid"))
         .def("run", &Session::run, py::arg("channel"), py::arg("counts"), py::arg("resolution"),
-            py::arg("start"), py::arg("fields"), py::arg("problems"), py::arg("strict"));
+            py::arg("start"), py::arg("fields"), py::arg("problems"), py::arg("strict"),
+            py::arg("wv63") = std::nullopt, py::arg("wv73") = std::nullopt);
     m.def("usage_summary",
         [](uint64_t input, uint64_t climatology, uint64_t clipped, uint64_t water,
            std::optional<std::string> albedo_fallback) {

@@ -41,7 +41,7 @@ MagicTables::MagicTables(Config& c, MAGIC_EXACT satellite_longitude_deg, unsigne
 }
 
 MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, AlbedoFallback albedo_fallback,
-    InputFields::Inputs& inputs) {
+    InputFields::Inputs& inputs, NightInfrared night_ir) {
 
     const MAGIC_EXACT satellite_longitude_deg = img.info.subsatellite_longitude_deg;
 
@@ -133,6 +133,15 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                 if (img.info.flip_vertical) line = Satellite::flipVertical(lin, img.info.num_lines);
                 if (img.info.flip_horizontal) column = Satellite::flipHorizontal(col, img.info.num_columns);
 
+                // Projects this pixel into another image's own line/column, the same way as above
+                auto project = [&](Image& other, int& out_line, int& out_column) {
+                    unsigned int other_col, other_lin;
+                    Satellite::geo2Image(a.lat, lon_for_projection, other.info, other_col, other_lin);
+                    out_line = other_lin; out_column = other_col;
+                    if (other.info.flip_vertical) out_line = Satellite::flipVertical(other_lin, other.info.num_lines);
+                    if (other.info.flip_horizontal) out_column = Satellite::flipHorizontal(other_col, other.info.num_columns);
+                };
+
                 // Get the time (as experienced by satellite)
                 MAGIC_EXACT UTC_time = Satellite::calcObsTime(line, img.info, img.timestamp);
 
@@ -169,8 +178,18 @@ MagicRun runMagic(Config& c, Image& img, Geography& geo, MagicTables& tables, Al
                         night++;
                         radiation.GHI(a.nlat, a.nlon) = 0;
 
-                        // We see nothing if nighttime, so skip
+                        // We see nothing visible at night, so skip GHI/DNI; CAL is substituted
+                        // with PseudoCAL, from infrared, if those images were given (issue #41)
+                        if (night_ir.available()) {
+                            int line63, col63, line73, col73;
+                            project(*night_ir.wv63, line63, col63);
+                            project(*night_ir.wv73, line73, col73);
 
+                            MAGIC_REAL pseudo_cal = pseudoCloudAlbedo(*night_ir.wv63, *night_ir.wv73,
+                                line63, col63, line73, col73);
+                            if (pseudo_cal < 0) radiation.PseudoCAL(a.nlat, a.nlon) = CAL_UNDEFINED;
+                            else radiation.encodePseudoCAL(pseudo_cal, a);
+                        }
 
                         #pragma omp simd
                         for (int band = KATO_MIN - 1; band < KATO_MAX; band++) {

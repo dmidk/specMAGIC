@@ -27,7 +27,7 @@ from ._inputs import regrid_input as _regrid_input
 
 __all__ = ["run", "regrid_input", "lsasaf_albedo", "write_inputs", "write_image", "output_grid"]
 
-OUTPUT_UNITS = {"GHI": "W m-2", "DNI": "W m-2", "CAL": "%", "CSR": "W m-2"}
+OUTPUT_UNITS = {"GHI": "W m-2", "DNI": "W m-2", "CAL": "%", "CSR": "W m-2", "PseudoCAL": "%"}
 FILL = -1
 
 # The module that brings an image of each satellite to the counts magic reads. Another
@@ -118,7 +118,7 @@ def write_image(image, directory, satellite="mtg"):
 
 
 def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, albedo_nir=None, land=None,
-        albedo_fallback="LANDMAP", strict=False, grid=None, satellite="mtg", home=None):
+        wv_63=None, wv_73=None, albedo_fallback="LANDMAP", strict=False, grid=None, satellite="mtg", home=None):
     """
     Run specMAGIC on a satellite image, or on a series of images.
 
@@ -216,6 +216,20 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
         sea), on land it is a fallback to the MODIS or land-use albedo, counted in
         ``albedo_usage`` and warned about above 1%. Without a mask, every pixel counts as
         land, so the sea counts as fallback.
+    wv_63, wv_73 : xarray.DataArray, optional
+        The FCI wv_63 (6.3 um) and wv_73 (7.3 um) channels of the same scan as ``image``,
+        for PseudoCAL at night (issue #41, nightMAGIC): a rough substitute for CAL from the
+        brightness-temperature difference BT(wv_63) - BT(wv_73), clipped to [-10, 1] K and
+        scaled to 0-100%, after Richard Mueller's Thunderstorm Nowcasting method
+        (https://doi.org/10.3390/atmos15040499). It is only a cloud-amount proxy: thin
+        cirrus, fog and optically thin low clouds are often missed. Give both or neither.
+
+        - Same form as ``image``, but loaded with ``calibration="brightness_temperature"``
+          (satpy's ``fci_l1c_nc`` reader supports this for wv_63/wv_73 directly).
+        - For a series, give them with the same series dimension and coordinate as ``image``.
+        - Daytime pixels, and nighttime pixels when wv_63/wv_73 are not given, keep PseudoCAL
+          at 0. A nighttime pixel outside their coverage (e.g. a regional crop that does not
+          cover the whole output grid) has PseudoCAL -1, rather than a misleading value.
     albedo_fallback : {"LANDMAP", "MODIS-LANDMAP"}, default "LANDMAP"
         The albedo where there is no albedo input, which is every pixel if none is given:
 
@@ -249,9 +263,12 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
           - ``DNI``: direct normal irradiance in W m-2.
           - ``CAL``: effective cloud albedo in %, from 0 to 100.
           - ``CSR``: clear-sky GHI in W m-2.
+          - ``PseudoCAL``: nighttime substitute for CAL in %, from 0 to 100; see ``wv_63``.
 
-          All are 0 at night. Pixels that cannot be computed (sun close to the horizon, or
-          too far from the point below the satellite) have GHI -1 and the others 0.
+          GHI, DNI and CAL are 0 at night; so is PseudoCAL, by day and by night when
+          ``wv_63``/``wv_73`` are not given, or -1 outside their coverage. Pixels that cannot
+          be computed (sun close to the horizon, or too far from the point below the
+          satellite) have GHI -1 and the others 0.
         - coords: ``lat`` and ``lon`` in degrees, and ``time``, when the image was taken.
         - attrs (only when inputs are given): for each input, ``*_source`` says where it came
           from and which time was used, and ``*_usage`` how many of the day pixels used it.
@@ -338,6 +355,8 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
         raise ValueError("albedo_vis and albedo_nir must be given together")
     if "land" in given and "albedo_vis" not in given:
         raise ValueError("land is the land mask of the albedo input, so it needs albedo_vis and albedo_nir")
+    if (wv_63 is None) != (wv_73 is None):
+        raise ValueError("wv_63 and wv_73 must be given together")
 
     # What is the same for several images of a series is done once: the tables are read once
     # per month, and the inputs regridded once per slice of their source
@@ -345,7 +364,7 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
     regridded = Regridded()
     done = set()
 
-    def run_one(one):
+    def run_one(one, one_wv63, one_wv73):
         counts, resolution, when, channel = reader.image_counts(one)
         if when in done:
             # A slice of a series without its own time coordinate keeps the series' start_time
@@ -354,14 +373,20 @@ def run(image, *, aerosol=None, ozone=None, water_vapour=None, albedo_vis=None, 
                              "as a coordinate start_time or time along the series dimension")
         done.add(when)
         regridded.next_image()
-        return run_image(session, counts, resolution, when, channel, given, lat, lon, strict, regridded)
+        night_ir = None
+        if one_wv63 is not None:
+            night_ir = (reader.image_counts(one_wv63), reader.image_counts(one_wv73))
+        return run_image(session, counts, resolution, when, channel, given, lat, lon, strict, regridded, night_ir)
 
     if not series:
-        return run_one(image)[0]
-    return join_series([run_one(image.isel({series[0]: i})) for i in range(image.sizes[series[0]])], albedo_fallback)
+        return run_one(image, wv_63, wv_73)[0]
+    return join_series([run_one(image.isel({series[0]: i}),
+                                wv_63.isel({series[0]: i}) if wv_63 is not None else None,
+                                wv_73.isel({series[0]: i}) if wv_73 is not None else None)
+                        for i in range(image.sizes[series[0]])], albedo_fallback)
 
 
-def run_image(session, counts, resolution, when, channel, given, lat, lon, strict, regridded):
+def run_image(session, counts, resolution, when, channel, given, lat, lon, strict, regridded, night_ir=None):
     """
     One image through magic: the output as a Dataset, and the day pixel counts behind its
     usage attributes.
@@ -379,8 +404,16 @@ def run_image(session, counts, resolution, when, channel, given, lat, lon, stric
 
     arrays = {f.name: (np.ascontiguousarray(f.values, dtype=np.float32), f.attrs["provenance"])
               for f in fields.values()}
+
+    # wv_63/wv_73, for PseudoCAL at night (issue #41, nightMAGIC); same scan as the main image
+    wv63_arg = wv73_arg = None
+    if night_ir is not None:
+        (wv63_counts, wv63_resolution, _, wv63_channel), (wv73_counts, wv73_resolution, _, wv73_channel) = night_ir
+        wv63_arg = (wv63_channel, wv63_counts, wv63_resolution)
+        wv73_arg = (wv73_channel, wv73_counts, wv73_resolution)
+
     raw = session.run(channel, counts, resolution, (when.year, when.month, when.day, when.hour, when.minute),
-                      arrays, problems, strict)
+                      arrays, problems, strict, wv63_arg, wv73_arg)
 
     out = xr.Dataset({name: (("lat", "lon"), raw[name], {"units": units}) for name, units in OUTPUT_UNITS.items()},
                      coords={"lat": raw["lat"], "lon": raw["lon"], "time": np.datetime64(when, "ns")},
