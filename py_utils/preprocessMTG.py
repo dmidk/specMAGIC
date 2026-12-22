@@ -54,6 +54,12 @@ if not filenames:
     )
     sys.exit(1)
 
+# wv_63/wv_73 are loaded as brightness temperature instead of counts, for PseudoCAL at night
+# (issue #41, nightMAGIC): a rough substitute for CAL from their Kelvin difference. Packed as
+# round(Kelvin * BT_SCALE), matching specmagic._mtg.BT_SCALE / PSEUDOCAL_BT_SCALE.
+BT_CHANNELS = {"wv_63", "wv_73"}
+BT_SCALE = 100.0
+
 # Load the data into a satpy Scene
 sc = Scene(filenames=filenames, reader="fci_l1c_nc", reader_kwargs={"engine":"h5netcdf"})
 
@@ -61,7 +67,13 @@ sc = Scene(filenames=filenames, reader="fci_l1c_nc", reader_kwargs={"engine":"h5
 check_required_chunks(filenames)
 
 # We only care about this one band
-sc.load([channel], calibration="counts")
+calibration = "brightness_temperature" if channel in BT_CHANNELS else "counts"
+sc.load([channel], calibration=calibration)
+
+if channel in BT_CHANNELS:
+    # Pack Kelvin ourselves, rather than let encoding={"dtype": "int16"} below derive its own
+    # scale_factor/add_offset: the C++ core reads the raw int16 directly, with no CF unpacking
+    sc[channel] = (sc[channel] * BT_SCALE).round().assign_attrs(sc[channel].attrs)
 
 
 # Make a filename

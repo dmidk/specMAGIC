@@ -56,6 +56,21 @@ int main(int argc, char* argv[]) {
     paths.water_vapour = envString("WATER_VAPOUR_FILE");
     paths.albedo = envString("ALBEDO_FILE");
 
+    // Optional wv_63/wv_73 images (issue #41, nightMAGIC): each is a list file, the same way
+    // as cloud_list, naming the image to use for PseudoCAL at night. Given only together.
+    Image wv63_img, wv73_img;
+    NightInfrared night_ir;
+    std::string wv63_list = envString("WV063_LIST");
+    std::string wv73_list = envString("WV073_LIST");
+    if (!wv63_list.empty() && !wv73_list.empty()) {
+        wv63_img.initfromFile(wv63_list);
+        wv63_img.readImage("wv_63", satelliteFromEnv(), home);
+        wv73_img.initfromFile(wv73_list);
+        wv73_img.readImage("wv_73", satelliteFromEnv(), home);
+        night_ir.wv63 = &wv63_img;
+        night_ir.wv73 = &wv73_img;
+    }
+
     Geography geo = outputGrid(c, img.info.subsatellite_longitude_deg);
 
     InputFields::Inputs inputs;
@@ -65,7 +80,7 @@ int main(int argc, char* argv[]) {
 
     MagicTables tables(c, img.info.subsatellite_longitude_deg, img.timestamp.month,
         albedo_fallback == AlbedoFallback::MODIS);
-    MagicRun run = runMagic(c, img, geo, tables, albedo_fallback, inputs);
+    MagicRun run = runMagic(c, img, geo, tables, albedo_fallback, inputs, night_ir);
 
     // Output information to file, recording which input fields were used
     run.radiation.toFile(img.timestamp, geo, c, run.attributes);

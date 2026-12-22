@@ -62,6 +62,24 @@ constexpr int CAL_UNDEFINED = -1;
 // For the CAL calculation
 constexpr MAGIC_EXACT DARK_OFFSET = 0;
 
+// Pseudo-CAL at night (issue #41, nightMAGIC): a rough substitute for CAL from the
+// brightness-temperature difference between the wv_63 and wv_73 channels, after Richard
+// Mueller's Thunderstorm Nowcasting method. The difference in Kelvin is linearly normalised
+// to [0, 1] between these bounds, then clipped. TSnow itself uses max=4 to emphasise severe
+// storm tops; for a general cloud-albedo proxy Richard recommends max=1 instead.
+constexpr MAGIC_EXACT PSEUDOCAL_MIN_DBT = -10.0;
+constexpr MAGIC_EXACT PSEUDOCAL_MAX_DBT = 1.0;
+
+// The brightness temperature (Kelvin) of the wv_63/wv_73 images is packed as an int16 of
+// Kelvin * PSEUDOCAL_BT_SCALE, the same way other channels are packed as counts
+constexpr MAGIC_EXACT PSEUDOCAL_BT_SCALE = 100.0;
+
+// A wv_63/wv_73 pixel with no data (outside a crop's coverage, matching specmagic._mtg.FILL)
+// packs to this count in both channels alike, so their Kelvin difference is spuriously 0 - the
+// middle of the clear-to-cloudy range, not a safe extreme. pseudoCloudAlbedo() checks for this
+// sentinel instead and reports the pixel as CAL_UNDEFINED.
+constexpr MAGIC_INT PSEUDOCAL_NO_DATA_COUNT = -1;
+
 
 
 

@@ -22,6 +22,9 @@ AEROSOL_FILE="${AEROSOL_FILE:-}"
 OZONE_FILE="${OZONE_FILE:-}"
 WATER_VAPOUR_FILE="${WATER_VAPOUR_FILE:-}"
 ALBEDO_FILE="${ALBEDO_FILE:-}"
+# PseudoCAL at night (issue #41, nightMAGIC): also preprocess wv_63/wv_73 and pass them to
+# magic, so that nighttime pixels get a PseudoCAL instead of staying at 0. See docs/physics.md.
+NIGHT_PSEUDOCAL="${NIGHT_PSEUDOCAL:-0}"
 EXTENT="40.0 -15.0 65.0 30.0 1.0"
 
 valid_channels=(vis_04 vis_05 vis_06 vis_08 vis_09 nir_13 nir_16 nir_22 ir_38 wv_63 wv_73 ir_87 ir_97 ir_105 ir_123 ir_133)
@@ -46,6 +49,8 @@ usage() {
     echo "                        docs/inputs.md"
     echo "  --strict-inputs       Stop if a given input file is not usable, instead of warning and"
     echo "                        falling back to the climatologies"
+    echo "  --night-pseudocal     Also preprocess wv_63/wv_73 and pass them to magic, so that"
+    echo "                        nighttime pixels get a PseudoCAL instead of staying at 0"
     echo "  --demo                Use demo data (default)"
     echo "  --no-demo             Use user-specified MTG_RAW_DIR instead of demo data"
     echo "  --clean               Delete existing outputs before running"
@@ -114,6 +119,11 @@ while [[ $# -gt 0 ]]; do
 
         --strict-inputs)
             STRICT_INPUTS=1
+            shift
+            ;;
+
+        --night-pseudocal)
+            NIGHT_PSEUDOCAL=1
             shift
             ;;
 
@@ -284,6 +294,25 @@ rm -f "$ROOT/image_list.txt"
 ls -t $MTG_READY_DIR$filename | sed -n 1p > "$ROOT/image_list.txt"
 cd "$ROOT"
 
+## PseudoCAL at night (issue #41, nightMAGIC): preprocess wv_63/wv_73 as brightness
+## temperature, and list them the same way as the main channel
+WV063_LIST=""
+WV073_LIST=""
+if [[ "$NIGHT_PSEUDOCAL" == "1" ]]; then
+    for wv_channel in wv_63 wv_73; do
+        uv run python "$ROOT/py_utils/preprocessMTG.py" "$ymd" "$cycle" "$wv_channel" "$MTG_RAW_DIR" "$MTG_READY_DIR" "$FIGS_DIR" $EXTENT \
+            || { echo "Failed to preprocess $wv_channel for PseudoCAL!!" >&2; exit 1; }
+    done
+
+    cd "$MTG_READY_DIR"
+    rm -f "$ROOT/wv63_list.txt" "$ROOT/wv73_list.txt"
+    ls -t $MTG_READY_DIR/*-wv_63-${ymd}*-${cycle}.nc | sed -n 1p > "$ROOT/wv63_list.txt"
+    ls -t $MTG_READY_DIR/*-wv_73-${ymd}*-${cycle}.nc | sed -n 1p > "$ROOT/wv73_list.txt"
+    cd "$ROOT"
+    WV063_LIST="$ROOT/wv63_list.txt"
+    WV073_LIST="$ROOT/wv73_list.txt"
+fi
+
 ## Build C++ only if requested
 if [[ "$REBUILD" == "1" ]]; then
     mkdir -p build
@@ -303,6 +332,7 @@ fi
 
 export OMP_NUM_THREADS=8
 export AEROSOL_FILE OZONE_FILE WATER_VAPOUR_FILE ALBEDO_FILE STRICT_INPUTS
+export WV063_LIST WV073_LIST
 export ALBEDO_FALLBACK=$ALBEDO_FALLBACK
 echo "Calling magic..."
 

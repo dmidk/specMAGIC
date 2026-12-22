@@ -257,3 +257,26 @@ MAGIC_REAL effectiveCloudAlbedo(Image& img, SolarParameters sun, Climate& climat
     return CAL_continuous;
 }
 
+MAGIC_REAL pseudoCloudAlbedo(Image& wv63, Image& wv73, int line63, int col63, int line73, int col73) {
+
+    MAGIC_INT raw63 = wv63.im.at(line63, col63);
+    MAGIC_INT raw73 = wv73.im.at(line73, col73);
+
+    // Both channels pack a missing pixel to the same count, so their difference would
+    // otherwise be spuriously 0 - not a safe extreme, but the middle of the clear-to-cloudy
+    // range (issue #41, nightMAGIC)
+    if (raw63 == PSEUDOCAL_NO_DATA_COUNT || raw73 == PSEUDOCAL_NO_DATA_COUNT) return -1;
+
+    MAGIC_REAL bt63 = static_cast<MAGIC_REAL>(raw63) / (MAGIC_REAL) PSEUDOCAL_BT_SCALE;
+    MAGIC_REAL bt73 = static_cast<MAGIC_REAL>(raw73) / (MAGIC_REAL) PSEUDOCAL_BT_SCALE;
+
+    MAGIC_REAL dBT = bt63 - bt73;
+
+    MAGIC_REAL norm = (dBT - (MAGIC_REAL) PSEUDOCAL_MIN_DBT) / ((MAGIC_REAL) PSEUDOCAL_MAX_DBT - (MAGIC_REAL) PSEUDOCAL_MIN_DBT);
+
+    if (norm < 0) norm = 0;
+    if (norm > 1) norm = 1;
+
+    return norm;
+}
+

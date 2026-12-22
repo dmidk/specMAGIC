@@ -39,6 +39,10 @@ FCI_CALIBRATION = {
 FULL_DISC_PIXELS = {500: 22272, 1000: 11136, 2000: 5568}
 FILL = -1
 
+# wv_63/wv_73 brightness temperature (Kelvin) is packed as round(K * BT_SCALE), the same way
+# specMAGIC's PSEUDOCAL_BT_SCALE unpacks it in headers/constants.hpp (issue #41, nightMAGIC)
+BT_SCALE = 100.0
+
 
 def start_time(image):
     """
@@ -71,7 +75,9 @@ def image_counts(image):
     """
     The counts of the full disc as int16 (y, x), the resolution in metres, the start time and
     the channel, from an image DataArray as satpy gives it: named after its channel, with
-    the attributes resolution and calibration ("counts" or "reflectance").
+    the attributes resolution and calibration ("counts", "reflectance" or
+    "brightness_temperature"). Brightness temperature (wv_63, wv_73: issue #41, nightMAGIC) is
+    packed as round(Kelvin * BT_SCALE), matching headers/constants.hpp's PSEUDOCAL_BT_SCALE.
     """
     # satpy names the channel in the attributes; the DataArray itself may carry the name of
     # the variable in the L1c files (effective_radiance)
@@ -92,8 +98,11 @@ def image_counts(image):
         if archived and not np.isclose(float(archived.group(1)), FCI_CALIBRATION[channel][3], rtol=1e-4):
             warnings.warn(f"The calibration of {channel} differs from FCI_CALIBRATION, so the counts may be off.")
         values = to_counts(values, channel, when)
+    elif calibration == "brightness_temperature":
+        values = values * BT_SCALE
     elif calibration != "counts":
-        raise ValueError(f"the image's calibration is {calibration}; expected counts or reflectance")
+        raise ValueError(f"the image's calibration is {calibration}; expected counts, reflectance or "
+                         "brightness_temperature")
     else:
         # A packed file of counts, as preprocessMTG.py writes, still says counts after xarray
         # has unpacked it to radiance

@@ -82,12 +82,14 @@ struct Output {
     Matrix DNI;     // Direct normalised irradiance
     Matrix CAL;     // Effective cloud albedo
     Matrix CSR;     // Clear-sky Radiance
+    Matrix PseudoCAL;  // Nighttime substitute for CAL, from infrared channels (issue #41)
 
     Output(int rows, int cols)
         : GHI(rows, cols),
           DNI(rows, cols),
-          CAL(rows, cols), 
-          CSR(rows, cols) {}
+          CAL(rows, cols),
+          CSR(rows, cols),
+          PseudoCAL(rows, cols) {}
 
     void toFile(DateTime& timestamp, Geography& geo, Config& c,
         const std::vector<std::pair<std::string, std::string>>& attributes = {}) {
@@ -120,7 +122,13 @@ struct Output {
         writeToNetcdf(fname, geo, CSR, timestamp.year, timestamp.month, timestamp.day,
             seconds, variable_name, attributes);
 
-
+        // Written alongside CAL: a nighttime run (CAL and PseudoCAL) never shares a
+        // directory with a daytime one (CAL alone), since the output path is per channel
+        variable_name = "PseudoCAL";
+        out = c.path+c.out_cal_path;
+        fname = makeFilename(timestamp, variable_name, out);
+        writeToNetcdf(fname, geo, PseudoCAL, timestamp.year, timestamp.month, timestamp.day,
+            seconds, variable_name, attributes);
 
     }
 
@@ -136,6 +144,17 @@ struct Output {
         if (scaled > CAL_MAX_INT) scaled = CAL_MAX_INT;
 
         this->CAL(a.nlat, a.nlon) = static_cast<MAGIC_INT>(scaled);
+    }
+
+    inline void encodePseudoCAL(MAGIC_REAL pseudo_cal, Area a) {
+
+        // Same 0-100% scale as CAL
+        MAGIC_INT scaled = static_cast<MAGIC_INT>(std::rint(CAL_SCALE * pseudo_cal));
+
+        if (scaled < CAL_MIN_INT) scaled = CAL_MIN_INT;
+        if (scaled > CAL_MAX_INT) scaled = CAL_MAX_INT;
+
+        this->PseudoCAL(a.nlat, a.nlon) = static_cast<MAGIC_INT>(scaled);
     }
 
     inline void encodeDNI(MAGIC_REAL dni, MAGIC_REAL angle, Area a) {
