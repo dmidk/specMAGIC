@@ -1,5 +1,5 @@
 # specMAGIC
-<img width="1920" height="1080" alt="specMAGIC" src="https://github.com/user-attachments/assets/6765d39b-8681-45dc-ba9d-4cf72844d4fb" />
+<img width="960" height="540" alt="specMAGIC" src="https://github.com/user-attachments/assets/6765d39b-8681-45dc-ba9d-4cf72844d4fb" />
 
 ## Attributions
 
